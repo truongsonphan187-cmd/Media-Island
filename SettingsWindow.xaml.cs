@@ -1,53 +1,27 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
-using DynamicIslandMedia.Models;
 using DynamicIslandMedia.ViewModels;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
 namespace DynamicIslandMedia
 {
     public partial class SettingsWindow : Window
     {
         private readonly MainViewModel _viewModel;
-        private readonly AppSettings _settings;
-        private bool _isInitializing;
+        private bool _flushedOnClose;
 
         public SettingsWindow(MainViewModel viewModel)
         {
             InitializeComponent();
-            _viewModel = viewModel;
-            _settings = viewModel.Settings;
-            DataContext = viewModel;
-
-            _isInitializing = true;
-            try
-            {
-                // Load values
-                if (string.Equals(_settings.IslandPosition, AppSettings.PositionTop, StringComparison.OrdinalIgnoreCase))
-                {
-                    TopPositionRadio.IsChecked = true;
-                }
-                else
-                {
-                    BottomPositionRadio.IsChecked = true;
-                }
-
-                BottomMarginSlider.Value = _settings.EdgeDistance;
-                AutoExpandCheckBox.IsChecked = _settings.AutoExpandOnHover;
-                AutoHideCheckBox.IsChecked = _settings.AutoHideWhenIdle;
-                StartWithWindowsCheckBox.IsChecked = _settings.StartWithWindows;
-
-                UpdateDistanceLabel();
-            }
-            finally
-            {
-                _isInitializing = false;
-            }
+            _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+            DataContext = _viewModel;
         }
 
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ButtonState == MouseButtonState.Pressed)
+            if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
             {
                 DragMove();
             }
@@ -58,54 +32,40 @@ namespace DynamicIslandMedia
             Close();
         }
 
-        private void PositionRadio_Checked(object sender, RoutedEventArgs e)
-        {
-            if (_isInitializing) return;
-            UpdateDistanceLabel();
-            _viewModel.IslandPosition = (TopPositionRadio?.IsChecked == true) ? AppSettings.PositionTop : AppSettings.PositionBottom;
-        }
-
-        private void BottomMarginSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-        {
-            if (_isInitializing) return;
-            _viewModel.EdgeDistance = e.NewValue;
-        }
-
-        private void UpdateDistanceLabel()
-        {
-            if (DistanceLabel == null) return;
-            DistanceLabel.Text = (TopPositionRadio?.IsChecked == true)
-                ? "Distance from Top Screen Edge:"
-                : "Distance from Bottom Screen Edge:";
-        }
-
         private void ResetButton_Click(object sender, RoutedEventArgs e)
         {
-            BottomPositionRadio.IsChecked = true;
-            _viewModel.IslandPosition = AppSettings.PositionBottom;
-            BottomMarginSlider.Value = AppSettings.DefaultEdgeDistance;
-            _viewModel.EdgeDistance = AppSettings.DefaultEdgeDistance;
-            AutoExpandCheckBox.IsChecked = true;
-            AutoHideCheckBox.IsChecked = false;
-            StartWithWindowsCheckBox.IsChecked = false;
-            UpdateDistanceLabel();
-            _viewModel.ResetPositionToDefault();
+            _viewModel.ResetAllSettingsToDefault();
         }
 
-        private void ApplyButton_Click(object sender, RoutedEventArgs e)
+        private void DoneButton_Click(object sender, RoutedEventArgs e)
         {
-            _settings.IslandPosition = (TopPositionRadio.IsChecked == true) ? AppSettings.PositionTop : AppSettings.PositionBottom;
-            _settings.EdgeDistance = BottomMarginSlider.Value;
-            _settings.AutoExpandOnHover = AutoExpandCheckBox.IsChecked ?? true;
-            _settings.AutoHideWhenIdle = AutoHideCheckBox.IsChecked ?? false;
-            _settings.StartWithWindows = StartWithWindowsCheckBox.IsChecked ?? false;
-
-            _settings.Save();
-            _viewModel.IslandPosition = _settings.IslandPosition;
-            _viewModel.EdgeDistance = _settings.EdgeDistance;
-            _viewModel.UpdatePresenceVisibility();
-
+            FlushOnce();
             Close();
+        }
+
+        private void Window_Closing(object? sender, CancelEventArgs e)
+        {
+            FlushOnce();
+        }
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+            }
+        }
+
+        private void FlushOnce()
+        {
+            if (_flushedOnClose)
+            {
+                return;
+            }
+
+            _flushedOnClose = true;
+            _viewModel.FlushPendingSaves(syncStartupRegistry: true);
         }
     }
 }

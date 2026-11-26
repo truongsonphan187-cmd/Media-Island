@@ -47,6 +47,11 @@ namespace DynamicIslandMedia.Models
         public double? PinnedTop { get; set; } = null;
         public string? PinnedExpandDirection { get; set; } = null;
 
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public PerformanceMode PerformanceMode { get; set; } = PerformanceMode.Balanced;
+
+        public bool AutoEcoOnBattery { get; set; } = true;
+
         // Legacy support in case old settings.json has TopMargin
         [JsonPropertyName("TopMargin")]
         public double? LegacyTopMargin
@@ -66,6 +71,7 @@ namespace DynamicIslandMedia.Models
             "DynamicIslandMedia"
         );
         private static readonly string SettingsFile = Path.Combine(SettingsDir, "settings.json");
+        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         private const string StartupRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string AppRegistryName = "DynamicIslandMedia";
@@ -77,7 +83,7 @@ namespace DynamicIslandMedia.Models
                 if (File.Exists(SettingsFile))
                 {
                     var json = File.ReadAllText(SettingsFile);
-                    var settings = JsonSerializer.Deserialize<AppSettings>(json);
+                    var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
                     if (settings != null)
                     {
                         settings.SyncStartupRegistry();
@@ -95,7 +101,7 @@ namespace DynamicIslandMedia.Models
             return defaultSettings;
         }
 
-        public void Save()
+        public void Save(bool syncStartupRegistry = false)
         {
             try
             {
@@ -104,9 +110,15 @@ namespace DynamicIslandMedia.Models
                     Directory.CreateDirectory(SettingsDir);
                 }
 
-                var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(SettingsFile, json);
-                ApplyStartupRegistry(StartWithWindows);
+                var json = JsonSerializer.Serialize(this, JsonOptions);
+                var tempFile = SettingsFile + ".tmp";
+                File.WriteAllText(tempFile, json);
+                File.Move(tempFile, SettingsFile, true);
+
+                if (syncStartupRegistry)
+                {
+                    ApplyStartupRegistry(StartWithWindows);
+                }
             }
             catch
             {

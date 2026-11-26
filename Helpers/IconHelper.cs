@@ -140,7 +140,8 @@ namespace DynamicIslandMedia.Helpers
             IntPtr hIcon = bmp.GetHicon();
             try
             {
-                return (Icon)Icon.FromHandle(hIcon).Clone();
+                using var tempIcon = Icon.FromHandle(hIcon);
+                return (Icon)tempIcon.Clone();
             }
             finally
             {
@@ -214,11 +215,57 @@ namespace DynamicIslandMedia.Helpers
                 }
 
                 IntPtr hIcon = bmp.GetHicon();
-                return (Icon)Icon.FromHandle(hIcon).Clone();
+                try
+                {
+                    using var tempIcon = Icon.FromHandle(hIcon);
+                    return (Icon)tempIcon.Clone();
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
             catch
             {
                 return SystemIcons.Application;
+            }
+        }
+
+        /// <summary>
+        /// Disposes cached tray and application icons on shutdown.
+        /// </summary>
+        public static void Cleanup()
+        {
+            try
+            {
+                if (_cachedIcon != null && !ReferenceEquals(_cachedIcon, SystemIcons.Application))
+                {
+                    _cachedIcon.Dispose();
+                }
+            }
+            catch
+            {
+                // Ignore disposal errors on shutdown
+            }
+            finally
+            {
+                _cachedIcon = null;
+            }
+
+            try
+            {
+                if (_cachedIconOff != null && !ReferenceEquals(_cachedIconOff, SystemIcons.Application))
+                {
+                    _cachedIconOff.Dispose();
+                }
+            }
+            catch
+            {
+                // Ignore disposal errors on shutdown
+            }
+            finally
+            {
+                _cachedIconOff = null;
             }
         }
 

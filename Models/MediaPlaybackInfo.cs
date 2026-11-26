@@ -20,10 +20,16 @@ namespace DynamicIslandMedia.Models
         public Color SecondaryColor { get; set; } = AlbumColorExtractor.FallbackColor2;
         public TimeSpan Position { get; set; } = TimeSpan.Zero;
         public TimeSpan Duration { get; set; } = TimeSpan.Zero;
+        public DateTimeOffset TimelineLastUpdatedTime { get; set; } = DateTimeOffset.UtcNow;
+        public double PlaybackRate { get; set; } = 1.0;
         public bool HasActiveSession { get; set; } = false;
 
         // Active media exists if a session is present and has metadata (or is playing)
         public bool HasMedia => HasActiveSession && (!string.IsNullOrWhiteSpace(Title) || IsPlaying);
+
+        public bool IsLiveStream => HasActiveSession && Duration <= TimeSpan.Zero;
+
+        public string TrackCacheKey => $"{SourceAppId}|{Title}|{Artist}|{AlbumTitle}";
 
         public double ProgressRatio
         {

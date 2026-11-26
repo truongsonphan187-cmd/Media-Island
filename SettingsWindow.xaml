@@ -2,39 +2,217 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Media Island Settings"
-        Height="465" Width="380"
+        Width="420"
+        SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="False"
         Topmost="True"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        Closing="Window_Closing"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
-        <!-- Toggle button / checkbox style -->
-        <Style x:Key="ModernCheckBoxStyle" TargetType="CheckBox">
+        <!-- Fluent Dark ToggleSwitch (CheckBox Template) -->
+        <Style x:Key="FluentToggleSwitchStyle" TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E4E4E7"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-        </Style>
-
-        <Style x:Key="ModernSliderStyle" TargetType="Slider">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-        </Style>
-
-        <Style x:Key="PositionRadioButtonStyle" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#A1A1AA"/>
             <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <ContentPresenter Grid.Column="0"
+                                                  Margin="0,0,12,0"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  HorizontalAlignment="Left"
+                                                  RecognizesAccessKey="True"/>
+
+                                <Border x:Name="Track"
+                                        Grid.Column="1"
+                                        Width="40"
+                                        Height="20"
+                                        CornerRadius="10"
+                                        Background="#181822"
+                                        BorderBrush="#71717A"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center">
+                                    <Border x:Name="Thumb"
+                                            Width="12"
+                                            Height="12"
+                                            CornerRadius="6"
+                                            Background="#D4D4D8"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="3,0,0,0">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="ThumbTranslate" X="0"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#242432"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#A1A1AA"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#3B82F6"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter TargetName="Thumb" Property="Background" Value="#FFFFFF"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="ThumbTranslate"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="20"
+                                                             Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut"/>
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="ThumbTranslate"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="0"
+                                                             Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut"/>
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Track" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="#60A5FA"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Fluent Dark Slider -->
+        <Style x:Key="FluentSliderStyle" TargetType="Slider">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center" MinHeight="24">
+                            <Border Height="4"
+                                    CornerRadius="2"
+                                    Background="#2E2E3D"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Cursor="Hand">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Grid Background="Transparent" Height="22">
+                                                    <Border Height="4"
+                                                            CornerRadius="2,0,0,2"
+                                                            Background="#3B82F6"
+                                                            VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Cursor="Hand">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Grid Background="Transparent" Height="22">
+                                                    <Border Height="4"
+                                                            CornerRadius="0,2,2,0"
+                                                            Background="Transparent"
+                                                            VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb x:Name="Thumb" Width="18" Height="18" Cursor="Hand" FocusVisualStyle="{x:Null}">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Grid Background="Transparent">
+                                                    <Ellipse x:Name="OuterCircle"
+                                                             Width="16"
+                                                             Height="16"
+                                                             Fill="#FFFFFF"
+                                                             Stroke="#40000000"
+                                                             StrokeThickness="1"/>
+                                                    <Ellipse x:Name="InnerDot"
+                                                             Width="8"
+                                                             Height="8"
+                                                             Fill="#3B82F6"/>
+                                                </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="OuterCircle" Property="Width" Value="18"/>
+                                                        <Setter TargetName="OuterCircle" Property="Height" Value="18"/>
+                                                        <Setter TargetName="InnerDot" Property="Width" Value="10"/>
+                                                        <Setter TargetName="InnerDot" Property="Height" Value="10"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="InnerDot" Property="Width" Value="6"/>
+                                                        <Setter TargetName="InnerDot" Property="Height" Value="6"/>
+                                                        <Setter TargetName="InnerDot" Property="Fill" Value="#2563EB"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Segmented RadioButton Style -->
+        <Style x:Key="SegmentedRadioButtonStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#A1A1AA"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Background" Value="#1C1C24"/>
-            <Setter Property="BorderBrush" Value="#2D2D3A"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,8"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
@@ -42,18 +220,18 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
+                                CornerRadius="6"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="#4B5563"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="border" Property="Background" Value="#16FFFFFF"/>
+                                <Setter Property="Foreground" Value="#F4F4F5"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="border" Property="Background" Value="#2563EB"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#60A5FA"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
@@ -63,19 +241,41 @@
             </Setter>
         </Style>
 
+        <!-- Grouped Card Style -->
+        <Style x:Key="FluentCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="#1B1B24"/>
+            <Setter Property="BorderBrush" Value="#18FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="14,12"/>
+        </Style>
+
+        <!-- Section Header Label -->
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="2,0,0,6"/>
+        </Style>
+
+        <!-- Accent Footer Button -->
         <Style x:Key="AccentButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#3B82F6"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="16,8"/>
-            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="18,8"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#60A5FA"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="border"
                                 Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="8"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -93,14 +293,17 @@
             </Setter>
         </Style>
 
+        <!-- Secondary Footer Button -->
         <Style x:Key="SecondaryButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#27272A"/>
+            <Setter Property="Background" Value="#1B1B24"/>
             <Setter Property="Foreground" Value="#D4D4D8"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Padding" Value="14,8"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#3F3F46"/>
+            <Setter Property="BorderBrush" Value="#20FFFFFF"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -114,11 +317,12 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#3F3F46"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="#52525B"/>
+                                <Setter TargetName="border" Property="Background" Value="#262632"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#30FFFFFF"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#18181B"/>
+                                <Setter TargetName="border" Property="Background" Value="#14141B"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -127,59 +331,86 @@
         </Style>
     </Window.Resources>
 
-    <!-- Main Container -->
-    <Border CornerRadius="16"
-            Background="#141419"
-            BorderBrush="#2C2C35"
+    <!-- Main Fluent Dark Shell -->
+    <Border CornerRadius="14"
+            Background="#121218"
+            BorderBrush="#24FFFFFF"
             BorderThickness="1"
-            Margin="10">
+            Margin="12">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.55" Color="#000000"/>
+            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.6" Color="#000000"/>
         </Border.Effect>
 
-        <Grid Margin="20">
+        <Grid Margin="18,16,18,18">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Header -->
-            <Grid Grid.Row="0" Margin="0,0,0,16" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+            <!-- Draggable Header -->
+            <Grid Grid.Row="0"
+                  Background="Transparent"
+                  Margin="0,0,0,14"
+                  MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="28" Height="28" CornerRadius="14" Background="#242432" Margin="0,0,10,0">
-                        <TextBlock Text="⚙️" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"/>
+                    <Border Width="28"
+                            Height="28"
+                            CornerRadius="8"
+                            Background="#1B1B24"
+                            BorderBrush="#20FFFFFF"
+                            BorderThickness="1"
+                            Margin="0,0,10,0">
+                        <Path Width="14"
+                              Height="14"
+                              Stretch="Uniform"
+                              Fill="#93C5FD"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Data="F0 M19.14,12.94 C19.18,12.64 19.2,12.33 19.2,12 C19.2,11.68 19.18,11.36 19.13,11.06 L21.16,9.48 C21.34,9.34 21.39,9.07 21.28,8.87 L19.36,5.55 C19.24,5.33 18.99,5.26 18.77,5.33 L16.38,6.29 C15.88,5.91 15.35,5.59 14.76,5.35 L14.4,2.81 C14.36,2.57 14.16,2.4 13.92,2.4 L10.08,2.4 C9.84,2.4 9.65,2.57 9.61,2.81 L9.25,5.35 C8.66,5.59 8.12,5.92 7.63,6.29 L5.24,5.33 C5.02,5.25 4.77,5.33 4.65,5.55 L2.74,8.87 C2.62,9.08 2.66,9.34 2.86,9.48 L4.89,11.06 C4.84,11.36 4.8,11.69 4.8,12 C4.8,12.31 4.82,12.64 4.87,12.94 L2.84,14.52 C2.66,14.66 2.61,14.93 2.72,15.13 L4.64,18.45 C4.76,18.67 5.01,18.74 5.23,18.67 L7.62,17.71 C8.12,18.09 8.65,18.41 9.24,18.65 L9.6,21.19 C9.65,21.43 9.84,21.6 10.08,21.6 L13.92,21.6 C14.16,21.6 14.36,21.43 14.39,21.19 L14.75,18.65 C15.34,18.41 15.88,18.09 16.37,17.71 L18.76,18.67 C18.98,18.75 19.23,18.67 19.35,18.45 L21.27,15.13 C21.39,14.91 21.34,14.66 21.15,14.52 L19.14,12.94 Z M12,15.6 C10.02,15.6 8.4,13.98 8.4,12 C8.4,10.02 10.02,8.4 12,8.4 C13.98,8.4 15.6,10.02 15.6,12 C15.6,13.98 13.98,15.6 12,15.6 Z"/>
                     </Border>
                     <TextBlock Text="Media Island Settings"
-                               FontSize="16"
+                               FontSize="15"
                                FontWeight="SemiBold"
                                Foreground="#F4F4F5"
                                VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <Button Grid.Column="1"
-                        Content="✕"
-                        Width="28" Height="28"
+                        Width="28"
+                        Height="28"
                         Background="Transparent"
                         Foreground="#A1A1AA"
                         BorderThickness="0"
-                        FontSize="13"
                         Cursor="Hand"
+                        FocusVisualStyle="{x:Null}"
+                        ToolTip="Close"
                         Click="CloseButton_Click">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="14">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="8">
+                                <Path Width="10"
+                                      Height="10"
+                                      Data="M 0,0 L 10,10 M 10,0 L 0,10"
+                                      Stroke="{TemplateBinding Foreground}"
+                                      StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="b" Property="Background" Value="#2D2D3A"/>
+                                    <Setter TargetName="b" Property="Background" Value="#22FFFFFF"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="b" Property="Background" Value="#14FFFFFF"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -187,85 +418,218 @@
                 </Button>
             </Grid>
 
-            <!-- Settings Content -->
-            <StackPanel Grid.Row="1" VerticalAlignment="Center">
-                <!-- Screen Position -->
-                <TextBlock Text="Screen Position:"
-                           Foreground="#A1A1AA"
-                           FontSize="12"
-                           FontWeight="Medium"
-                           Margin="0,0,0,6"/>
-                <Grid Margin="0,0,0,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <RadioButton x:Name="BottomPositionRadio"
-                                 Grid.Column="0"
-                                 Content="Bottom"
-                                 GroupName="IslandPositionGroup"
-                                 Style="{StaticResource PositionRadioButtonStyle}"
-                                 Margin="0,0,4,0"
-                                 Checked="PositionRadio_Checked"/>
-                    <RadioButton x:Name="TopPositionRadio"
-                                 Grid.Column="1"
-                                 Content="Top"
-                                 GroupName="IslandPositionGroup"
-                                 Style="{StaticResource PositionRadioButtonStyle}"
-                                 Margin="4,0,0,0"
-                                 Checked="PositionRadio_Checked"/>
-                </Grid>
+            <!-- Grouped Sections -->
+            <StackPanel Grid.Row="1">
+                <!-- Section 1: Position & Layout -->
+                <TextBlock Text="Position &amp; Layout" Style="{StaticResource SectionHeaderStyle}"/>
+                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Screen Position"
+                                   Foreground="#E4E4E7"
+                                   FontSize="12.5"
+                                   Margin="0,0,0,8"/>
 
-                <!-- Edge Distance -->
-                <TextBlock x:Name="DistanceLabel"
-                           Text="{Binding DistanceLabelText}"
-                           Foreground="#A1A1AA"
-                           FontSize="12"
-                           FontWeight="Medium"
-                           Margin="0,0,0,6"/>
-                <Grid Margin="0,0,0,16">
+                        <Border Background="#121218"
+                                BorderBrush="#14FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="3">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <RadioButton Grid.Column="0"
+                                             Content="Bottom"
+                                             GroupName="IslandPositionGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding IsBottomPosition, Mode=TwoWay}"
+                                             Margin="0,0,2,0"/>
+                                <RadioButton Grid.Column="1"
+                                             Content="Top"
+                                             GroupName="IslandPositionGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding IsTopPosition, Mode=TwoWay}"
+                                             Margin="2,0,0,0"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding DistanceLabelText}"
+                                       Foreground="#E4E4E7"
+                                       FontSize="12.5"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding EdgeDistance, StringFormat='{}{0:0} px'}"
+                                       Foreground="#93C5FD"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Slider Minimum="0"
+                                Maximum="80"
+                                TickFrequency="1"
+                                IsSnapToTickEnabled="True"
+                                Value="{Binding EdgeDistance, Mode=TwoWay}"
+                                Style="{StaticResource FluentSliderStyle}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 2: Hardware & Performance -->
+                <Grid Margin="2,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="55"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Slider x:Name="BottomMarginSlider"
-                            Minimum="0" Maximum="80"
-                            TickFrequency="1" IsSnapToTickEnabled="False"
-                            VerticalAlignment="Center"
-                            Style="{StaticResource ModernSliderStyle}"
-                            ValueChanged="BottomMarginSlider_ValueChanged"/>
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding ElementName=BottomMarginSlider, Path=Value, StringFormat='{}{0:0.#} px'}"
-                               Foreground="#E4E4E7"
-                               FontWeight="SemiBold"
-                               FontSize="12"
-                               HorizontalAlignment="Right"
+                    <TextBlock Grid.Column="0"
+                               Text="Hardware &amp; Performance"
+                               Style="{StaticResource SectionHeaderStyle}"
+                               Margin="0"
                                VerticalAlignment="Center"/>
+
+                    <!-- Live Power Source Pill -->
+                    <Border x:Name="PowerSourcePill"
+                            Grid.Column="1"
+                            CornerRadius="10"
+                            Padding="8,2.5"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#1E10B981"/>
+                                <Setter Property="BorderBrush" Value="#4810B981"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsOnBattery}" Value="True">
+                                        <Setter Property="Background" Value="#24F59E0B"/>
+                                        <Setter Property="BorderBrush" Value="#55F59E0B"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="#34D399"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOnBattery}" Value="True">
+                                                <Setter Property="Fill" Value="#FBBF24"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <TextBlock Text="{Binding PowerSourceLabel}"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="#A7F3D0"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOnBattery}" Value="True">
+                                                <Setter Property="Foreground" Value="#FDE68A"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
                 </Grid>
 
-                <Separator Background="#262630" Margin="0,4,0,14"/>
+                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Performance Mode"
+                                       Foreground="#E4E4E7"
+                                       FontSize="12.5"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding EffectivePerformanceMode, StringFormat='Active: {0}'}"
+                                       Foreground="#9CA3AF"
+                                       FontSize="11"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
 
-                <!-- Auto-Expand on hover -->
-                <CheckBox x:Name="AutoExpandCheckBox"
-                          Content="Expand automatically on mouse hover"
-                          Style="{StaticResource ModernCheckBoxStyle}"
-                          Margin="0,0,0,12"/>
+                        <Border Background="#121218"
+                                BorderBrush="#14FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="3">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <RadioButton Grid.Column="0"
+                                             Content="Eco"
+                                             GroupName="PerformanceModeGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding IsEcoMode, Mode=TwoWay}"
+                                             Margin="0,0,2,0"/>
+                                <RadioButton Grid.Column="1"
+                                             Content="Balanced"
+                                             GroupName="PerformanceModeGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding IsBalancedMode, Mode=TwoWay}"
+                                             Margin="1,0"/>
+                                <RadioButton Grid.Column="2"
+                                             Content="High"
+                                             GroupName="PerformanceModeGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding IsHighMode, Mode=TwoWay}"
+                                             Margin="2,0,0,0"/>
+                            </Grid>
+                        </Border>
 
-                <!-- Auto-Hide when idle (hidden per user requirement) -->
-                <CheckBox x:Name="AutoHideCheckBox"
-                          Content="Auto-hide island completely when idle (no media)"
-                          Style="{StaticResource ModernCheckBoxStyle}"
-                          Margin="0,0,0,12"
-                          Visibility="Collapsed"/>
+                        <TextBlock Text="{Binding PerformanceModeDescription}"
+                                   Foreground="#9CA3AF"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="2,8,2,0"/>
 
-                <!-- Start with Windows -->
-                <CheckBox x:Name="StartWithWindowsCheckBox"
-                          Content="Launch on Windows startup"
-                          Style="{StaticResource ModernCheckBoxStyle}"
-                          Margin="0,0,0,12"/>
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
+
+                        <CheckBox Content="Auto-switch to Eco on laptop battery"
+                                  IsChecked="{Binding AutoEcoOnBattery, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 3: Behavior -->
+                <TextBlock Text="Behavior" Style="{StaticResource SectionHeaderStyle}"/>
+                <Border Style="{StaticResource FluentCardStyle}">
+                    <StackPanel>
+                        <CheckBox Content="Expand automatically on mouse hover"
+                                  IsChecked="{Binding AutoExpandOnHover, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,10"/>
+
+                        <CheckBox Content="Launch on Windows startup"
+                                  IsChecked="{Binding StartWithWindows, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
-            <!-- Footer Buttons -->
+            <!-- Footer -->
             <Grid Grid.Row="2" Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -274,14 +638,15 @@
                 </Grid.ColumnDefinitions>
 
                 <Button Grid.Column="0"
-                        Content="Reset"
+                        Content="Reset Defaults"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Click="ResetButton_Click"/>
 
                 <Button Grid.Column="2"
-                        Content="Apply &amp; Close"
+                        Content="Done"
+                        MinWidth="96"
                         Style="{StaticResource AccentButtonStyle}"
-                        Click="ApplyButton_Click"/>
+                        Click="DoneButton_Click"/>
             </Grid>
         </Grid>
     </Border>

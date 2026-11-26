@@ -3,21 +3,35 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DynamicIslandMedia.Helpers;
 using DynamicIslandMedia.Models;
 using Windows.Media.Control;
+using Color = System.Windows.Media.Color;
 
 namespace DynamicIslandMedia.Services
 {
     public class WindowsMediaService : IDisposable
     {
+        private const int ThumbnailDecodePixelWidth = 160;
+        private const int MaxClosedSessionRetries = 1;
+
         private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
         private GlobalSystemMediaTransportControlsSession? _currentSession;
         private readonly SemaphoreSlim _updateLock = new(1, 1);
         private readonly DispatcherTimer _timelineTimer;
+        private bool _timelineUpdatesEnabled;
+        private TimeSpan _timelineBasePosition = TimeSpan.Zero;
         private bool _disposed;
+
+        // Album art & color cache keyed by (TrackCacheKey, ThumbnailSize)
+        private string? _cachedTrackKey;
+        private ulong _cachedThumbnailSize;
+        private ImageSource? _cachedAlbumArt;
+        private Color _cachedPrimaryColor;
+        private Color _cachedSecondaryColor;
 
         public event EventHandler<MediaPlaybackInfo>? MediaChanged;
         public event EventHandler<TimeSpan>? TimelineUpdated;
@@ -28,7 +42,7 @@ namespace DynamicIslandMedia.Services
         {
             _timelineTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(1)
+                Interval = TimeSpan.FromMilliseconds(500)
             };
             _timelineTimer.Tick += OnTimelineTimerTick;
         }
@@ -38,7 +52,7 @@ namespace DynamicIslandMedia.Services
             try
             {
                 _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-                if (_sessionManager != null)
+                if (_sessionManager != null && !_disposed)
                 {
                     _sessionManager.CurrentSessionChanged += OnCurrentSessionChanged;
                     _sessionManager.SessionsChanged += OnSessionsChanged;
@@ -51,28 +65,37 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        private GlobalSystemMediaTransportControlsSession? GetBestSession(GlobalSystemMediaTransportControlsSessionManager? manager)
+        private static GlobalSystemMediaTransportControlsSession? GetBestSession(GlobalSystemMediaTransportControlsSessionManager? manager)
         {
             if (manager == null) return null;
             try
             {
                 var current = manager.GetCurrentSession();
-                if (current != null) return current;
+                if (current != null)
+                {
+                    var currentInfo = current.GetPlaybackInfo();
+                    if (currentInfo != null && currentInfo.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
+                    {
+                        return current;
+                    }
+                }
 
                 var sessions = manager.GetSessions();
                 if (sessions != null && sessions.Count > 0)
                 {
-                    // Prioritize playing session if any
+                    GlobalSystemMediaTransportControlsSession? firstOpenSession = null;
                     foreach (var s in sessions)
                     {
                         var info = s.GetPlaybackInfo();
-                        if (info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                        {
+                        if (info == null || info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
+                            continue;
+
+                        if (info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                             return s;
-                        }
+
+                        firstOpenSession ??= s;
                     }
-                    // Otherwise return first available session (e.g. paused)
-                    return sessions[0];
+                    return firstOpenSession ?? sessions[0];
                 }
             }
             catch (Exception ex)
@@ -84,6 +107,7 @@ namespace DynamicIslandMedia.Services
 
         private async void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
         {
+            if (_disposed) return;
             try
             {
                 var session = GetBestSession(sender);
@@ -97,6 +121,7 @@ namespace DynamicIslandMedia.Services
 
         private async void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
         {
+            if (_disposed) return;
             try
             {
                 var session = GetBestSession(sender);
@@ -108,59 +133,124 @@ namespace DynamicIslandMedia.Services
             }
         }
 
+        private void SwitchSessionLocked(GlobalSystemMediaTransportControlsSession? newSession)
+        {
+            if (_currentSession != null)
+            {
+                _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+                _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
+                _currentSession.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
+            }
+
+            _currentSession = newSession;
+
+            if (_currentSession != null)
+            {
+                _currentSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
+                _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
+                _currentSession.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
+            }
+        }
+
         private async Task UpdateCurrentSessionAsync(GlobalSystemMediaTransportControlsSession? newSession)
         {
-            await _updateLock.WaitAsync();
+            if (_disposed) return;
             try
             {
-                if (_currentSession != null)
-                {
-                    _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-                    _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
-                    _currentSession.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
-                }
+                await _updateLock.WaitAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
 
-                _currentSession = newSession;
-
-                if (_currentSession != null)
-                {
-                    _currentSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
-                    _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
-                    _currentSession.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
-                    await RefreshMediaAsync();
-                }
-                else
-                {
-                    _timelineTimer.Stop();
-                    CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
-                    MediaChanged?.Invoke(this, CurrentMedia);
-                }
+            try
+            {
+                if (_disposed) return;
+                SwitchSessionLocked(newSession);
+                await RefreshMediaLockedAsync(retryCount: 0);
             }
             finally
             {
-                _updateLock.Release();
+                if (!_disposed)
+                {
+                    _updateLock.Release();
+                }
             }
         }
 
         private async void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
         {
+            if (_disposed || sender != _currentSession) return;
             await RefreshMediaAsync();
         }
 
         private async void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
         {
+            if (_disposed || sender != _currentSession) return;
             await RefreshMediaAsync();
         }
 
-        private void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
+        private async void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
         {
-            SyncTimeline();
+            if (_disposed || sender != _currentSession) return;
+            try
+            {
+                await _updateLock.WaitAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_disposed || sender != _currentSession) return;
+                SyncTimelineLocked();
+            }
+            finally
+            {
+                if (!_disposed)
+                {
+                    _updateLock.Release();
+                }
+            }
         }
 
         public async Task RefreshMediaAsync()
         {
+            if (_disposed) return;
+            try
+            {
+                await _updateLock.WaitAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_disposed) return;
+                await RefreshMediaLockedAsync(retryCount: 0);
+            }
+            finally
+            {
+                if (!_disposed)
+                {
+                    _updateLock.Release();
+                }
+            }
+        }
+
+        private async Task RefreshMediaLockedAsync(int retryCount)
+        {
+            if (_disposed) return;
+
             if (_currentSession == null)
             {
+                _timelineBasePosition = TimeSpan.Zero;
+                _timelineTimer.Stop();
                 CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
                 MediaChanged?.Invoke(this, CurrentMedia);
                 return;
@@ -168,23 +258,26 @@ namespace DynamicIslandMedia.Services
 
             try
             {
-                var playbackInfo = _currentSession.GetPlaybackInfo();
-                var mediaProps = await _currentSession.TryGetMediaPropertiesAsync();
-                var timeline = _currentSession.GetTimelineProperties();
+                var session = _currentSession;
+                var playbackInfo = session.GetPlaybackInfo();
+                var mediaProps = await session.TryGetMediaPropertiesAsync();
+                var timeline = session.GetTimelineProperties();
 
-                // If session is closed, check for other active sessions
+                // If session is closed, switch inline to an alternate open session without re-entering _updateLock
                 if (playbackInfo == null || playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
                 {
-                    if (_sessionManager != null)
+                    if (retryCount < MaxClosedSessionRetries && _sessionManager != null)
                     {
                         var altSession = GetBestSession(_sessionManager);
                         if (altSession != null && altSession != _currentSession)
                         {
-                            await UpdateCurrentSessionAsync(altSession);
+                            SwitchSessionLocked(altSession);
+                            await RefreshMediaLockedAsync(retryCount + 1);
                             return;
                         }
                     }
 
+                    _timelineBasePosition = TimeSpan.Zero;
                     _timelineTimer.Stop();
                     CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
                     MediaChanged?.Invoke(this, CurrentMedia);
@@ -192,6 +285,16 @@ namespace DynamicIslandMedia.Services
                 }
 
                 var isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                var duration = timeline != null && timeline.EndTime > timeline.StartTime
+                    ? timeline.EndTime - timeline.StartTime
+                    : TimeSpan.Zero;
+                var basePosition = timeline?.Position ?? TimeSpan.Zero;
+                var lastUpdated = timeline != null && timeline.LastUpdatedTime != default
+                    ? timeline.LastUpdatedTime
+                    : DateTimeOffset.UtcNow;
+                var playbackRate = playbackInfo.PlaybackRate ?? 1.0;
+
+                _timelineBasePosition = basePosition;
 
                 var info = new MediaPlaybackInfo
                 {
@@ -199,64 +302,21 @@ namespace DynamicIslandMedia.Services
                     Title = mediaProps?.Title ?? string.Empty,
                     Artist = mediaProps?.Artist ?? string.Empty,
                     AlbumTitle = mediaProps?.AlbumTitle ?? string.Empty,
-                    SourceAppId = _currentSession.SourceAppUserModelId ?? string.Empty,
+                    SourceAppId = session.SourceAppUserModelId ?? string.Empty,
                     IsPlaying = isPlaying,
                     PlaybackStatus = playbackInfo.PlaybackStatus,
-                    Position = timeline?.Position ?? TimeSpan.Zero,
-                    Duration = timeline != null && timeline.EndTime > timeline.StartTime
-                        ? timeline.EndTime - timeline.StartTime
-                        : TimeSpan.Zero
+                    Duration = duration,
+                    TimelineLastUpdatedTime = lastUpdated,
+                    PlaybackRate = playbackRate,
+                    Position = isPlaying && duration > TimeSpan.Zero
+                        ? ComputeExtrapolatedPosition(basePosition, lastUpdated, playbackRate, duration)
+                        : ClampPosition(basePosition, duration)
                 };
 
-                // Read album artwork
-                if (mediaProps?.Thumbnail != null)
-                {
-                    try
-                    {
-                        using var stream = await mediaProps.Thumbnail.OpenReadAsync();
-                        if (stream != null && stream.Size > 0)
-                        {
-                            using var netStream = stream.AsStreamForRead();
-                            using var memoryStream = new MemoryStream();
-                            await netStream.CopyToAsync(memoryStream);
-                            memoryStream.Position = 0;
-
-                            var bitmap = new BitmapImage();
-                            bitmap.BeginInit();
-                            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                            bitmap.StreamSource = memoryStream;
-                            bitmap.EndInit();
-                            bitmap.Freeze();
-                            info.AlbumArt = bitmap;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"[WindowsMediaService] Thumbnail load error: {ex.Message}");
-                    }
-                }
-
-                if (info.AlbumArt == null)
-                {
-                    info.AlbumArt = IconHelper.GetFallbackAlbumArt();
-                }
-
-                var (c1, c2) = AlbumColorExtractor.ExtractColors(info.AlbumArt);
-                info.PrimaryColor = c1;
-                info.SecondaryColor = c2;
+                await PopulateAlbumArtAndColorsAsync(info, mediaProps?.Thumbnail);
 
                 CurrentMedia = info;
-
-                if (isPlaying)
-                {
-                    if (!_timelineTimer.IsEnabled)
-                        _timelineTimer.Start();
-                }
-                else
-                {
-                    _timelineTimer.Stop();
-                }
-
+                UpdateTimelineTimerState();
                 MediaChanged?.Invoke(this, CurrentMedia);
             }
             catch (Exception ex)
@@ -265,7 +325,93 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        private void SyncTimeline()
+        private async Task PopulateAlbumArtAndColorsAsync(
+            MediaPlaybackInfo info,
+            Windows.Storage.Streams.IRandomAccessStreamReference? thumbnailRef)
+        {
+            string trackKey = info.TrackCacheKey;
+            bool hasTrackMetadata = !string.IsNullOrWhiteSpace(info.Title);
+            bool hasThumbnail = thumbnailRef != null;
+
+            // Reuse cached artwork & colors without opening WinRT stream or running AlbumColorExtractor
+            if (hasTrackMetadata &&
+                _cachedTrackKey == trackKey &&
+                _cachedAlbumArt != null &&
+                ((hasThumbnail && _cachedThumbnailSize > 0) || (!hasThumbnail && _cachedThumbnailSize == 0)))
+            {
+                info.AlbumArt = _cachedAlbumArt;
+                info.PrimaryColor = _cachedPrimaryColor;
+                info.SecondaryColor = _cachedSecondaryColor;
+                return;
+            }
+
+            ulong thumbnailSize = 0;
+
+            if (thumbnailRef != null)
+            {
+                try
+                {
+                    using var stream = await thumbnailRef.OpenReadAsync();
+                    if (stream != null && stream.Size > 0)
+                    {
+                        thumbnailSize = stream.Size;
+
+                        if (hasTrackMetadata &&
+                            _cachedTrackKey == trackKey &&
+                            _cachedThumbnailSize == thumbnailSize &&
+                            _cachedAlbumArt != null)
+                        {
+                            info.AlbumArt = _cachedAlbumArt;
+                            info.PrimaryColor = _cachedPrimaryColor;
+                            info.SecondaryColor = _cachedSecondaryColor;
+                            return;
+                        }
+
+                        using var netStream = stream.AsStreamForRead();
+                        using var memoryStream = new MemoryStream();
+                        await netStream.CopyToAsync(memoryStream);
+                        memoryStream.Position = 0;
+
+                        var bitmap = new BitmapImage();
+                        bitmap.BeginInit();
+                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.DecodePixelWidth = ThumbnailDecodePixelWidth;
+                        bitmap.StreamSource = memoryStream;
+                        bitmap.EndInit();
+                        bitmap.Freeze();
+                        info.AlbumArt = bitmap;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[WindowsMediaService] Thumbnail load error: {ex.Message}");
+                }
+            }
+
+            if (info.AlbumArt == null)
+            {
+                info.AlbumArt = IconHelper.GetFallbackAlbumArt();
+                info.PrimaryColor = AlbumColorExtractor.FallbackColor1;
+                info.SecondaryColor = AlbumColorExtractor.FallbackColor2;
+            }
+            else
+            {
+                var (c1, c2) = AlbumColorExtractor.ExtractColors(info.AlbumArt);
+                info.PrimaryColor = c1;
+                info.SecondaryColor = c2;
+            }
+
+            if (hasTrackMetadata)
+            {
+                _cachedTrackKey = trackKey;
+                _cachedThumbnailSize = thumbnailSize;
+                _cachedAlbumArt = info.AlbumArt;
+                _cachedPrimaryColor = info.PrimaryColor;
+                _cachedSecondaryColor = info.SecondaryColor;
+            }
+        }
+
+        private void SyncTimelineLocked()
         {
             if (_currentSession == null) return;
 
@@ -274,11 +420,29 @@ namespace DynamicIslandMedia.Services
                 var timeline = _currentSession.GetTimelineProperties();
                 if (timeline != null)
                 {
-                    CurrentMedia.Position = timeline.Position;
+                    _timelineBasePosition = timeline.Position;
                     if (timeline.EndTime > timeline.StartTime)
                     {
                         CurrentMedia.Duration = timeline.EndTime - timeline.StartTime;
                     }
+                    else
+                    {
+                        CurrentMedia.Duration = TimeSpan.Zero;
+                    }
+
+                    CurrentMedia.TimelineLastUpdatedTime = timeline.LastUpdatedTime != default
+                        ? timeline.LastUpdatedTime
+                        : DateTimeOffset.UtcNow;
+
+                    CurrentMedia.Position = CurrentMedia.IsPlaying && !CurrentMedia.IsLiveStream
+                        ? ComputeExtrapolatedPosition(
+                            _timelineBasePosition,
+                            CurrentMedia.TimelineLastUpdatedTime,
+                            CurrentMedia.PlaybackRate,
+                            CurrentMedia.Duration)
+                        : ClampPosition(_timelineBasePosition, CurrentMedia.Duration);
+
+                    UpdateTimelineTimerState();
                     TimelineUpdated?.Invoke(this, CurrentMedia.Position);
                 }
             }
@@ -288,32 +452,104 @@ namespace DynamicIslandMedia.Services
             }
         }
 
+        public void SetTimelineUpdatesEnabled(bool enabled)
+        {
+            _timelineUpdatesEnabled = enabled;
+            UpdateTimelineTimerState();
+
+            if (enabled && !_disposed && CurrentMedia.HasActiveSession && !CurrentMedia.IsLiveStream)
+            {
+                if (CurrentMedia.IsPlaying)
+                {
+                    CurrentMedia.Position = ComputeExtrapolatedPosition(
+                        _timelineBasePosition,
+                        CurrentMedia.TimelineLastUpdatedTime,
+                        CurrentMedia.PlaybackRate,
+                        CurrentMedia.Duration);
+                }
+
+                TimelineUpdated?.Invoke(this, CurrentMedia.Position);
+            }
+        }
+
+        private void UpdateTimelineTimerState()
+        {
+            bool shouldRun = _timelineUpdatesEnabled
+                && !_disposed
+                && CurrentMedia.HasActiveSession
+                && CurrentMedia.IsPlaying
+                && !CurrentMedia.IsLiveStream;
+
+            if (shouldRun)
+            {
+                if (!_timelineTimer.IsEnabled)
+                    _timelineTimer.Start();
+            }
+            else
+            {
+                if (_timelineTimer.IsEnabled)
+                    _timelineTimer.Stop();
+            }
+        }
+
         private void OnTimelineTimerTick(object? sender, EventArgs e)
         {
-            if (CurrentMedia.IsPlaying && CurrentMedia.Duration > TimeSpan.Zero)
+            if (!_timelineUpdatesEnabled || !CurrentMedia.IsPlaying || CurrentMedia.IsLiveStream)
             {
-                var newPos = CurrentMedia.Position.Add(TimeSpan.FromSeconds(1));
-                if (newPos <= CurrentMedia.Duration)
-                {
-                    CurrentMedia.Position = newPos;
-                    TimelineUpdated?.Invoke(this, newPos);
-                }
+                UpdateTimelineTimerState();
+                return;
             }
+
+            var newPos = ComputeExtrapolatedPosition(
+                _timelineBasePosition,
+                CurrentMedia.TimelineLastUpdatedTime,
+                CurrentMedia.PlaybackRate,
+                CurrentMedia.Duration);
+
+            CurrentMedia.Position = newPos;
+            TimelineUpdated?.Invoke(this, newPos);
+        }
+
+        private static TimeSpan ComputeExtrapolatedPosition(
+            TimeSpan basePosition,
+            DateTimeOffset lastUpdated,
+            double playbackRate,
+            TimeSpan duration)
+        {
+            var elapsed = DateTimeOffset.UtcNow - lastUpdated;
+            if (elapsed < TimeSpan.Zero)
+            {
+                elapsed = TimeSpan.Zero;
+            }
+
+            double rate = playbackRate > 0 ? playbackRate : 1.0;
+            var extrapolated = basePosition + TimeSpan.FromTicks((long)(elapsed.Ticks * rate));
+            return ClampPosition(extrapolated, duration);
+        }
+
+        private static TimeSpan ClampPosition(TimeSpan position, TimeSpan duration)
+        {
+            if (position < TimeSpan.Zero)
+                return TimeSpan.Zero;
+            if (duration > TimeSpan.Zero && position > duration)
+                return duration;
+            return position;
         }
 
         public async Task TogglePlayPauseAsync()
         {
-            if (_currentSession == null) return;
+            var session = _currentSession;
+            if (session == null || _disposed) return;
             try
             {
-                var info = _currentSession.GetPlaybackInfo();
+                var info = session.GetPlaybackInfo();
                 if (info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                 {
-                    await _currentSession.TryPauseAsync();
+                    await session.TryPauseAsync();
                 }
                 else
                 {
-                    await _currentSession.TryPlayAsync();
+                    await session.TryPlayAsync();
                 }
                 await RefreshMediaAsync();
             }
@@ -325,10 +561,11 @@ namespace DynamicIslandMedia.Services
 
         public async Task SkipNextAsync()
         {
-            if (_currentSession == null) return;
+            var session = _currentSession;
+            if (session == null || _disposed) return;
             try
             {
-                await _currentSession.TrySkipNextAsync();
+                await session.TrySkipNextAsync();
                 await Task.Delay(200);
                 await RefreshMediaAsync();
             }
@@ -340,10 +577,11 @@ namespace DynamicIslandMedia.Services
 
         public async Task SkipPreviousAsync()
         {
-            if (_currentSession == null) return;
+            var session = _currentSession;
+            if (session == null || _disposed) return;
             try
             {
-                await _currentSession.TrySkipPreviousAsync();
+                await session.TrySkipPreviousAsync();
                 await Task.Delay(200);
                 await RefreshMediaAsync();
             }
@@ -355,12 +593,17 @@ namespace DynamicIslandMedia.Services
 
         public async Task SeekAsync(TimeSpan position)
         {
-            if (_currentSession == null) return;
+            var session = _currentSession;
+            if (session == null || _disposed || CurrentMedia.IsLiveStream) return;
+
+            var clamped = ClampPosition(position, CurrentMedia.Duration);
             try
             {
-                await _currentSession.TryChangePlaybackPositionAsync(position.Ticks);
-                CurrentMedia.Position = position;
-                TimelineUpdated?.Invoke(this, position);
+                await session.TryChangePlaybackPositionAsync(clamped.Ticks);
+                _timelineBasePosition = clamped;
+                CurrentMedia.Position = clamped;
+                CurrentMedia.TimelineLastUpdatedTime = DateTimeOffset.UtcNow;
+                TimelineUpdated?.Invoke(this, clamped);
             }
             catch (Exception ex)
             {
@@ -374,6 +617,7 @@ namespace DynamicIslandMedia.Services
             _disposed = true;
 
             _timelineTimer.Stop();
+            _timelineTimer.Tick -= OnTimelineTimerTick;
 
             if (_currentSession != null)
             {
@@ -390,6 +634,7 @@ namespace DynamicIslandMedia.Services
                 _sessionManager = null;
             }
 
+            _cachedAlbumArt = null;
             _updateLock.Dispose();
         }
     }

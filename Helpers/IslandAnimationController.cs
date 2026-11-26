@@ -1,0 +1,1309 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using DynamicIslandMedia.Models;
+using Color = System.Windows.Media.Color;
+
+namespace DynamicIslandMedia.Helpers
+{
+    public sealed class IslandAnimationTargets
+    {
+        public Window? Window { get; init; }
+        public Border? IslandBorder { get; init; }
+        public RectangleGeometry? IslandContentClip { get; init; }
+        public FrameworkElement? CompactContentGrid { get; init; }
+        public FrameworkElement? ExpandedContentGrid { get; init; }
+        public ScaleTransform? CompactScale { get; init; }
+        public ScaleTransform? ExpandedScale { get; init; }
+        public TranslateTransform? ExpandedTranslate { get; init; }
+        public Border? CompactAmbientBackground { get; init; }
+        public FrameworkElement? ExpandedBackground { get; init; }
+        public TranslateTransform? ExpandedBackgroundOffset { get; init; }
+        public Border? AlbumArtBorder { get; init; }
+        public GradientStop? CompactColorStop1 { get; init; }
+        public GradientStop? CompactColorStopMid { get; init; }
+        public GradientStop? CompactColorStop2 { get; init; }
+        public GradientStop? IslandBorderStop1 { get; init; }
+        public GradientStop? IslandBorderStopMid { get; init; }
+        public GradientStop? IslandBorderStop2 { get; init; }
+        public GradientStop? ExpandedColorStop1 { get; init; }
+        public GradientStop? ExpandedColorStopMid1 { get; init; }
+        public GradientStop? ExpandedColorStopMid2 { get; init; }
+        public GradientStop? ExpandedColorStop2 { get; init; }
+        public GradientStop? RadialColorStop1 { get; init; }
+        public GradientStop? RadialColorStop2 { get; init; }
+        public GradientStop? SeekFillStop1 { get; init; }
+        public GradientStop? SeekFillStop2 { get; init; }
+        public GradientStop? VolumeFillStop1 { get; init; }
+        public GradientStop? VolumeFillStop2 { get; init; }
+        public SolidColorBrush? SeekThumbHaloBrush { get; init; }
+        public RotateTransform? GradientRotate { get; init; }
+        public TranslateTransform? GradientTranslate { get; init; }
+        public ScaleTransform? GradientScale { get; init; }
+        public TranslateTransform? RadialTranslate { get; init; }
+        public ScaleTransform? RadialScale { get; init; }
+        public ScaleTransform? WaveScale1 { get; init; }
+        public ScaleTransform? WaveScale2 { get; init; }
+        public ScaleTransform? WaveScale3 { get; init; }
+        public ScaleTransform? WaveScale4 { get; init; }
+        public Border? WaveBar1 { get; init; }
+        public Border? WaveBar2 { get; init; }
+        public Border? WaveBar3 { get; init; }
+        public Border? WaveBar4 { get; init; }
+        public Border? VolumeHudBorder { get; init; }
+    }
+
+    public sealed class IslandAnimationController
+    {
+        private enum MorphKind
+        {
+            None,
+            Expand,
+            Collapse,
+            CompactWidth
+        }
+
+        private const double BackgroundOvershootBleed = 6.0;
+
+        private static readonly DropShadowEffect BalancedArtShadow = CreateFrozenShadow(10.0, 2.0, 0.35);
+        private static readonly DropShadowEffect HighArtShadow = CreateFrozenShadow(14.0, 2.0, 0.45);
+        private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
+
+        private readonly IslandAnimationTargets _targets;
+        private ClockGroup? _waterClock;
+        private int _waterClockFps;
+
+        private PerformanceMode _performanceMode = PerformanceMode.Balanced;
+        private int _waterFps = 24;
+        private int _waveFps = 24;
+        private int _morphFps = 60;
+
+        private int _visibilityGeneration;
+        private int _volumeHudGeneration;
+
+        private bool _isMorphing;
+        private bool _isRenderingHooked;
+        private bool _hasHighResTimer;
+        private bool _isWaterRunning;
+        private bool _isWaveRunning;
+
+        private MorphKind _morphKind = MorphKind.None;
+        private long _morphStartTimestamp;
+        private long _lastMorphFrameTimestamp;
+        private double _morphDurationMs;
+        private double _morphDamping;
+        private double _morphOmega;
+        private bool _morphExpandDownwards;
+        private bool _isRetargeting;
+        private double _morphTargetCompactWidth;
+
+        private double _startWidth;
+        private double _startHeight;
+        private double _startOuterRadius;
+        private double _startCompactOpacity;
+        private double _startCompactScale;
+        private double _startCompactBgOpacity;
+        private double _startExpandedOpacity;
+        private double _startExpandedScale;
+        private double _startExpandedTranslateY;
+        private double _startExpandedBackgroundOpacity;
+
+        private bool _lastIsVisible;
+        private bool _lastIsHiddenByFullscreen;
+        private bool _lastIsExpanded;
+        private bool _lastIsPlaying;
+
+        private bool _hasAmbientColors;
+        private Color _lastColor1;
+        private Color _lastColor2;
+
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+        private static extern uint TimeBeginPeriod(uint uMilliseconds);
+
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+        private static extern uint TimeEndPeriod(uint uMilliseconds);
+
+        public int MorphFps => _morphFps;
+
+        public IslandAnimationController(IslandAnimationTargets targets)
+        {
+            _targets = targets ?? throw new ArgumentNullException(nameof(targets));
+
+            if (targets.IslandBorder is { } border && targets.ExpandedBackground is { } background)
+            {
+                Thickness inset = border.BorderThickness;
+                background.Width = WindowPositioningHelper.ExpandedWidth + BackgroundOvershootBleed - inset.Left - inset.Right;
+                background.Height = WindowPositioningHelper.ExpandedHeight + BackgroundOvershootBleed - inset.Top - inset.Bottom;
+            }
+        }
+
+        ~IslandAnimationController()
+        {
+            ReleaseHighResTimer();
+        }
+
+        public void ApplyPerformanceMode(PerformanceMode mode)
+        {
+            _performanceMode = mode;
+
+            switch (mode)
+            {
+                case PerformanceMode.Eco:
+                    _waterFps = 0;
+                    _waveFps = 18;
+                    _morphFps = 45;
+                    if (_targets.AlbumArtBorder != null)
+                    {
+                        _targets.AlbumArtBorder.Effect = null;
+                    }
+                    break;
+
+                case PerformanceMode.High:
+                    _waterFps = 45; // Thermal safety cap
+                    _waveFps = 40;
+                    _morphFps = 120;
+                    if (_targets.AlbumArtBorder != null)
+                    {
+                        _targets.AlbumArtBorder.Effect = HighArtShadow;
+                    }
+                    break;
+
+                case PerformanceMode.Balanced:
+                default:
+                    _waterFps = 24;
+                    _waveFps = 24;
+                    _morphFps = 60;
+                    if (_targets.AlbumArtBorder != null)
+                    {
+                        _targets.AlbumArtBorder.Effect = BalancedArtShadow;
+                    }
+                    break;
+            }
+
+            if (_isWaveRunning && !_isMorphing)
+            {
+                StartWaveMotion();
+            }
+
+            if (_performanceMode == PerformanceMode.Eco)
+            {
+                PauseWaterMotion();
+            }
+            else if (_lastIsVisible && !_lastIsHiddenByFullscreen && _lastIsExpanded && !_isMorphing)
+            {
+                StartWaterMotion();
+            }
+            else
+            {
+                EnsureWaterClockPrewarmed();
+            }
+        }
+
+        public void AnimateVisibility(bool isVisible, bool isHiddenByFullscreen)
+        {
+            Window? window = _targets.Window;
+            if (window == null) return;
+
+            int gen = ++_visibilityGeneration;
+            bool shouldShow = isVisible && !isHiddenByFullscreen;
+
+            if (shouldShow)
+            {
+                double fromOpacity = window.Visibility == Visibility.Visible ? window.Opacity : 0.0;
+                window.Visibility = Visibility.Visible;
+
+                var fadeIn = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(260))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
+                window.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+                return;
+            }
+
+            if (window.Visibility != Visibility.Visible)
+            {
+                window.BeginAnimation(UIElement.OpacityProperty, null);
+                window.Opacity = 0.0;
+                return;
+            }
+
+            var fadeOut = new DoubleAnimation(window.Opacity, 0.0, TimeSpan.FromMilliseconds(isHiddenByFullscreen ? 150 : 240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+            };
+            Timeline.SetDesiredFrameRate(fadeOut, _morphFps);
+            fadeOut.Completed += (_, _) =>
+            {
+                if (gen == _visibilityGeneration && _targets.Window != null)
+                {
+                    _targets.Window.Visibility = Visibility.Collapsed;
+                    _targets.Window.BeginAnimation(UIElement.OpacityProperty, null);
+                    _targets.Window.Opacity = 0.0;
+                }
+            };
+            window.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        }
+
+        public void AnimateIslandState(
+            bool expand,
+            bool hasMedia,
+            Color c1,
+            Color c2,
+            bool expandDownwards = false)
+        {
+            Border? islandBorder = _targets.IslandBorder;
+            FrameworkElement? compactGrid = _targets.CompactContentGrid;
+            FrameworkElement? expandedGrid = _targets.ExpandedContentGrid;
+            Border? compactBg = _targets.CompactAmbientBackground;
+            FrameworkElement? expandedBackground = _targets.ExpandedBackground;
+
+            double targetCompactWidth = hasMedia
+                ? WindowPositioningHelper.CompactMediaWidth
+                : WindowPositioningHelper.CompactIdleWidth;
+
+            if ((expand && _morphKind == MorphKind.Expand) ||
+                (!expand && _morphKind == MorphKind.Collapse && _morphTargetCompactWidth == targetCompactWidth))
+            {
+                return;
+            }
+
+            _isRetargeting = _morphKind is MorphKind.Expand or MorphKind.Collapse;
+            _startWidth = ResolveElementWidth(
+                islandBorder,
+                expand ? targetCompactWidth : WindowPositioningHelper.ExpandedWidth);
+            _startHeight = ResolveElementHeight(
+                islandBorder,
+                expand ? WindowPositioningHelper.CompactHeight : WindowPositioningHelper.ExpandedHeight);
+            _startOuterRadius = islandBorder != null ? islandBorder.CornerRadius.TopLeft : (expand ? 16.0 : 23.0);
+
+            _startCompactBgOpacity = compactBg != null && compactBg.Visibility == Visibility.Visible
+                ? compactBg.Opacity
+                : 0.0;
+            _startExpandedBackgroundOpacity = expandedBackground != null && expandedBackground.Visibility == Visibility.Visible
+                ? expandedBackground.Opacity
+                : 0.0;
+
+            _morphExpandDownwards = expandDownwards;
+            _morphTargetCompactWidth = targetCompactWidth;
+
+            if (expand)
+            {
+                UpdateAmbientColors(c1, c2, 0);
+                SetIslandShape(_startWidth, _startHeight, _startOuterRadius);
+
+                bool compactWasVisible = compactGrid?.Visibility == Visibility.Visible;
+                _startCompactOpacity = compactWasVisible ? compactGrid!.Opacity : 0.0;
+                _startCompactScale = compactWasVisible && _targets.CompactScale != null ? _targets.CompactScale.ScaleX : 1.0;
+
+                bool expandedWasVisible = expandedGrid?.Visibility == Visibility.Visible;
+                _startExpandedOpacity = expandedWasVisible ? expandedGrid!.Opacity : 0.0;
+                _startExpandedScale = expandedWasVisible && _targets.ExpandedScale != null ? _targets.ExpandedScale.ScaleX : 0.92;
+                _startExpandedTranslateY = expandedWasVisible && _targets.ExpandedTranslate != null
+                    ? _targets.ExpandedTranslate.Y
+                    : (expandDownwards ? -8.0 : 8.0);
+
+                if (compactBg != null && _startCompactBgOpacity > 0.0)
+                {
+                    compactBg.Visibility = Visibility.Visible;
+                }
+
+                if (expandedBackground != null)
+                {
+                    expandedBackground.Opacity = _startExpandedBackgroundOpacity;
+                    expandedBackground.Visibility = Visibility.Visible;
+                }
+
+                if (expandedGrid != null)
+                {
+                    expandedGrid.Opacity = _startExpandedOpacity;
+                    expandedGrid.Visibility = Visibility.Visible;
+                }
+
+                if (_targets.ExpandedScale != null)
+                {
+                    _targets.ExpandedScale.ScaleX = _startExpandedScale;
+                    _targets.ExpandedScale.ScaleY = _startExpandedScale;
+                }
+
+                if (_targets.ExpandedTranslate != null)
+                {
+                    _targets.ExpandedTranslate.Y = _startExpandedTranslateY;
+                }
+
+                _morphKind = MorphKind.Expand;
+                _morphDurationMs = 520.0;
+                _morphDamping = 1.0;
+                _morphOmega = 7.4;
+            }
+            else
+            {
+                bool expandedWasVisible = expandedGrid?.Visibility == Visibility.Visible;
+                _startExpandedOpacity = expandedWasVisible ? expandedGrid!.Opacity : 0.0;
+                _startExpandedScale = expandedWasVisible && _targets.ExpandedScale != null ? _targets.ExpandedScale.ScaleX : 1.0;
+                _startExpandedTranslateY = expandedWasVisible && _targets.ExpandedTranslate != null ? _targets.ExpandedTranslate.Y : 0.0;
+
+                bool compactWasVisible = compactGrid?.Visibility == Visibility.Visible;
+                _startCompactOpacity = compactWasVisible ? compactGrid!.Opacity : 0.0;
+                _startCompactScale = compactWasVisible && _targets.CompactScale != null ? _targets.CompactScale.ScaleX : 0.94;
+
+                if (compactBg != null)
+                {
+                    compactBg.Opacity = _startCompactBgOpacity;
+                    compactBg.Visibility = Visibility.Visible;
+                }
+
+                if (compactGrid != null)
+                {
+                    compactGrid.Opacity = _startCompactOpacity;
+                    compactGrid.Visibility = Visibility.Visible;
+                }
+
+                if (_targets.CompactScale != null)
+                {
+                    _targets.CompactScale.ScaleX = _startCompactScale;
+                    _targets.CompactScale.ScaleY = _startCompactScale;
+                }
+
+                _morphKind = MorphKind.Collapse;
+                _morphDurationMs = 440.0;
+                _morphDamping = 1.0;
+                _morphOmega = 6.5;
+            }
+
+            StartMorphLoop();
+        }
+
+        public void AnimateCompactWidth(bool isExpanded, bool hasMedia)
+        {
+            if (isExpanded || _targets.IslandBorder == null) return;
+
+            double targetWidth = hasMedia
+                ? WindowPositioningHelper.CompactMediaWidth
+                : WindowPositioningHelper.CompactIdleWidth;
+
+            if (_isMorphing && _morphKind == MorphKind.Collapse)
+            {
+                AnimateIslandState(false, hasMedia, _lastColor1, _lastColor2, _morphExpandDownwards);
+                return;
+            }
+
+            if (_morphKind == MorphKind.Expand ||
+                (_morphKind == MorphKind.CompactWidth && _morphTargetCompactWidth == targetWidth))
+            {
+                return;
+            }
+
+            _startWidth = ResolveElementWidth(_targets.IslandBorder, targetWidth);
+            if (Math.Abs(_startWidth - targetWidth) < 0.1 && !_isMorphing) return;
+
+            _morphTargetCompactWidth = targetWidth;
+            _morphKind = MorphKind.CompactWidth;
+            _morphDurationMs = 340.0;
+            _morphDamping = 1.0;
+            _morphOmega = 6.5;
+
+            StartMorphLoop();
+        }
+
+        public void UpdateAmbientColors(Color c1, Color c2, int durationMs)
+        {
+            if (_hasAmbientColors && c1 == _lastColor1 && c2 == _lastColor2)
+            {
+                return;
+            }
+
+            _hasAmbientColors = true;
+            _lastColor1 = c1;
+            _lastColor2 = c2;
+
+            var (amb1, amb2) = AlbumColorExtractor.PrepareAmbientColors(c1, c2);
+            var (wave1, wave2) = AlbumColorExtractor.PrepareWaveColors(c1, c2);
+
+            int effectiveDurationMs = durationMs > 0 && _performanceMode == PerformanceMode.Eco
+                ? 500
+                : durationMs;
+
+            ApplyWaveBarTints(wave1, wave2, effectiveDurationMs);
+
+            Color compact1 = Color.FromArgb(105, amb1.R, amb1.G, amb1.B);
+            Color compactMid = Color.FromArgb(62, amb2.R, amb2.G, amb2.B);
+            Color compact2 = Color.FromArgb(42, amb2.R, amb2.G, amb2.B);
+
+            Color border1 = Color.FromArgb(120, wave1.R, wave1.G, wave1.B);
+            Color borderMid = Color.FromArgb(34, 255, 255, 255);
+            Color border2 = Color.FromArgb(90, wave2.R, wave2.G, wave2.B);
+
+            Color haloColor = Color.FromArgb(88, wave1.R, wave1.G, wave1.B);
+
+            Color target1 = Color.FromArgb(132, amb1.R, amb1.G, amb1.B);
+            Color targetMid1 = Color.FromArgb(138, amb1.R, amb1.G, amb1.B);
+            Color targetMid2 = Color.FromArgb(178, amb2.R, amb2.G, amb2.B);
+            Color target2 = Color.FromArgb(188, amb2.R, amb2.G, amb2.B);
+            Color radCenter = Color.FromArgb(142, amb2.R, amb2.G, amb2.B);
+            Color radEdge = Color.FromArgb(0, amb2.R, amb2.G, amb2.B);
+
+            if (effectiveDurationMs <= 0)
+            {
+                SetStopColorImmediate(_targets.CompactColorStop1, compact1);
+                SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
+                SetStopColorImmediate(_targets.CompactColorStop2, compact2);
+
+                SetStopColorImmediate(_targets.IslandBorderStop1, border1);
+                SetStopColorImmediate(_targets.IslandBorderStopMid, borderMid);
+                SetStopColorImmediate(_targets.IslandBorderStop2, border2);
+
+                SetStopColorImmediate(_targets.SeekFillStop1, wave1);
+                SetStopColorImmediate(_targets.SeekFillStop2, wave2);
+                SetStopColorImmediate(_targets.VolumeFillStop1, wave1);
+                SetStopColorImmediate(_targets.VolumeFillStop2, wave2);
+
+                if (_targets.SeekThumbHaloBrush is { IsFrozen: false } haloBrushImmediate)
+                {
+                    haloBrushImmediate.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                    haloBrushImmediate.Color = haloColor;
+                }
+
+                SetStopColorImmediate(_targets.ExpandedColorStop1, target1);
+                SetStopColorImmediate(_targets.ExpandedColorStopMid1, targetMid1);
+                SetStopColorImmediate(_targets.ExpandedColorStopMid2, targetMid2);
+                SetStopColorImmediate(_targets.ExpandedColorStop2, target2);
+                SetStopColorImmediate(_targets.RadialColorStop1, radCenter);
+                SetStopColorImmediate(_targets.RadialColorStop2, radEdge);
+                return;
+            }
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            TimeSpan dur = TimeSpan.FromMilliseconds(effectiveDurationMs);
+            int waterColorFps = _waterFps > 0 ? _waterFps : _morphFps;
+
+            bool compactVisible = _targets.CompactAmbientBackground is { Visibility: Visibility.Visible } cbg && cbg.Opacity > 0.01;
+            if (compactVisible)
+            {
+                AnimateStopColor(_targets.CompactColorStop1, compact1, dur, ease, _morphFps);
+                AnimateStopColor(_targets.CompactColorStopMid, compactMid, dur, ease, _morphFps);
+                AnimateStopColor(_targets.CompactColorStop2, compact2, dur, ease, _morphFps);
+            }
+            else
+            {
+                SetStopColorImmediate(_targets.CompactColorStop1, compact1);
+                SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
+                SetStopColorImmediate(_targets.CompactColorStop2, compact2);
+            }
+
+            AnimateStopColor(_targets.IslandBorderStop1, border1, dur, ease, _morphFps);
+            AnimateStopColor(_targets.IslandBorderStopMid, borderMid, dur, ease, _morphFps);
+            AnimateStopColor(_targets.IslandBorderStop2, border2, dur, ease, _morphFps);
+
+            AnimateStopColor(_targets.SeekFillStop1, wave1, dur, ease, _morphFps);
+            AnimateStopColor(_targets.SeekFillStop2, wave2, dur, ease, _morphFps);
+            AnimateStopColor(_targets.VolumeFillStop1, wave1, dur, ease, _morphFps);
+            AnimateStopColor(_targets.VolumeFillStop2, wave2, dur, ease, _morphFps);
+
+            if (_targets.SeekThumbHaloBrush is { IsFrozen: false } haloBrush)
+            {
+                var haloAnim = new ColorAnimation(haloColor, dur) { EasingFunction = ease };
+                Timeline.SetDesiredFrameRate(haloAnim, _morphFps);
+                haloBrush.BeginAnimation(SolidColorBrush.ColorProperty, haloAnim);
+            }
+
+            bool expandedVisible = _targets.ExpandedBackground is { Visibility: Visibility.Visible } ebg && ebg.Opacity > 0.01;
+            if (expandedVisible)
+            {
+                AnimateStopColor(_targets.ExpandedColorStop1, target1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.ExpandedColorStopMid1, targetMid1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.ExpandedColorStopMid2, targetMid2, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.ExpandedColorStop2, target2, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.RadialColorStop1, radCenter, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.RadialColorStop2, radEdge, dur, ease, waterColorFps);
+            }
+            else
+            {
+                SetStopColorImmediate(_targets.ExpandedColorStop1, target1);
+                SetStopColorImmediate(_targets.ExpandedColorStopMid1, targetMid1);
+                SetStopColorImmediate(_targets.ExpandedColorStopMid2, targetMid2);
+                SetStopColorImmediate(_targets.ExpandedColorStop2, target2);
+                SetStopColorImmediate(_targets.RadialColorStop1, radCenter);
+                SetStopColorImmediate(_targets.RadialColorStop2, radEdge);
+            }
+        }
+
+        public void SyncActiveAnimations(
+            bool isVisible,
+            bool isHiddenByFullscreen,
+            bool isExpanded,
+            bool isPlaying)
+        {
+            _lastIsVisible = isVisible;
+            _lastIsHiddenByFullscreen = isHiddenByFullscreen;
+            _lastIsExpanded = isExpanded;
+            _lastIsPlaying = isPlaying;
+
+            bool activeVisible = isVisible && !isHiddenByFullscreen;
+            bool shouldRunWaves = activeVisible && !isExpanded && isPlaying && !_isMorphing;
+            bool shouldRunWater = activeVisible && _performanceMode != PerformanceMode.Eco &&
+                (isExpanded || (_isMorphing && _morphKind == MorphKind.Expand));
+
+            if (shouldRunWaves)
+            {
+                if (!_isWaveRunning)
+                {
+                    StartWaveMotion();
+                }
+            }
+            else if (_isWaveRunning)
+            {
+                StopWaveMotion();
+            }
+
+            if (shouldRunWater)
+            {
+                if (!_isWaterRunning)
+                {
+                    StartWaterMotion();
+                }
+            }
+            else
+            {
+                PauseWaterMotion();
+            }
+        }
+
+        public void AnimateVolumeHud(bool visible)
+        {
+            Border? hud = _targets.VolumeHudBorder;
+            if (hud == null) return;
+
+            int gen = ++_volumeHudGeneration;
+
+            if (visible)
+            {
+                double fromOpacity = hud.Visibility == Visibility.Visible ? hud.Opacity : 0.0;
+                hud.Visibility = Visibility.Visible;
+
+                var fadeIn = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(140))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
+                hud.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+                return;
+            }
+
+            if (hud.Visibility != Visibility.Visible)
+            {
+                hud.BeginAnimation(UIElement.OpacityProperty, null);
+                hud.Opacity = 0.0;
+                return;
+            }
+
+            var fadeOut = new DoubleAnimation(hud.Opacity, 0.0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+            Timeline.SetDesiredFrameRate(fadeOut, _morphFps);
+            fadeOut.Completed += (_, _) =>
+            {
+                if (gen == _volumeHudGeneration && _targets.VolumeHudBorder != null)
+                {
+                    _targets.VolumeHudBorder.Visibility = Visibility.Collapsed;
+                    _targets.VolumeHudBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                    _targets.VolumeHudBorder.Opacity = 0.0;
+                }
+            };
+            hud.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        }
+
+        public void StopAll()
+        {
+            unchecked
+            {
+                _visibilityGeneration++;
+                _volumeHudGeneration++;
+            }
+
+            StopMorphLoop();
+
+            _morphKind = MorphKind.None;
+            _isMorphing = false;
+
+            StopWaveMotion();
+            _waterClock?.Controller?.Remove();
+            _waterClock = null;
+            _isWaterRunning = false;
+
+            _targets.Window?.BeginAnimation(UIElement.OpacityProperty, null);
+            _targets.VolumeHudBorder?.BeginAnimation(UIElement.OpacityProperty, null);
+        }
+
+        private void StartMorphLoop()
+        {
+            _isMorphing = true;
+            StopWaveMotion();
+
+            if (_morphKind == MorphKind.Expand && _performanceMode != PerformanceMode.Eco)
+            {
+                StartWaterMotion();
+            }
+            else if (_morphKind == MorphKind.CompactWidth)
+            {
+                PauseWaterMotion();
+            }
+
+            AcquireHighResTimer();
+
+            long now = Stopwatch.GetTimestamp();
+            _morphStartTimestamp = now;
+            _lastMorphFrameTimestamp = 0;
+
+            if (!_isRenderingHooked)
+            {
+                _isRenderingHooked = true;
+                CompositionTarget.Rendering += OnCompositionTargetRendering;
+            }
+        }
+
+        private void StopMorphLoop()
+        {
+            if (_isRenderingHooked)
+            {
+                _isRenderingHooked = false;
+                CompositionTarget.Rendering -= OnCompositionTargetRendering;
+            }
+
+            ReleaseHighResTimer();
+        }
+
+        private void AcquireHighResTimer()
+        {
+            if (_hasHighResTimer) return;
+            try
+            {
+                TimeBeginPeriod(1);
+                _hasHighResTimer = true;
+            }
+            catch
+            {
+                // Ignore if winmm timer resolution adjustment is unavailable
+            }
+        }
+
+        private void ReleaseHighResTimer()
+        {
+            if (!_hasHighResTimer) return;
+            _hasHighResTimer = false;
+            try
+            {
+                TimeEndPeriod(1);
+            }
+            catch
+            {
+                // Ignore timer release errors
+            }
+        }
+
+        private void OnCompositionTargetRendering(object? sender, EventArgs e)
+        {
+            if (!_isMorphing || _morphKind == MorphKind.None)
+            {
+                StopMorphLoop();
+                return;
+            }
+
+            long now = Stopwatch.GetTimestamp();
+            double elapsedMs = (now - _morphStartTimestamp) * TicksToMs;
+
+            if (elapsedMs >= _morphDurationMs)
+            {
+                CompleteActiveMorph();
+                return;
+            }
+
+            // High mode renders every native DWM VSync frame (120/144/165/240Hz).
+            // Balanced (~60fps) and Eco (~45fps) throttle gently to save GPU power.
+            double minFrameIntervalMs = _performanceMode switch
+            {
+                PerformanceMode.High => 0.0,
+                PerformanceMode.Eco => 22.0,
+                _ => 16.0
+            };
+
+            if (minFrameIntervalMs > 0.0 && _lastMorphFrameTimestamp != 0)
+            {
+                double sinceLastMs = (now - _lastMorphFrameTimestamp) * TicksToMs;
+                if (sinceLastMs < minFrameIntervalMs)
+                {
+                    return;
+                }
+            }
+
+            _lastMorphFrameTimestamp = now;
+            double u = Math.Clamp(elapsedMs / _morphDurationMs, 0.0, 1.0);
+            ApplyMorphFrame(elapsedMs, u);
+        }
+
+        private void ApplyMorphFrame(double elapsedMs, double u)
+        {
+            Border? compactBg = _targets.CompactAmbientBackground;
+            FrameworkElement? expandedBackground = _targets.ExpandedBackground;
+            FrameworkElement? compactGrid = _targets.CompactContentGrid;
+            FrameworkElement? expandedGrid = _targets.ExpandedContentGrid;
+
+            // Unclamped iOS spring curve preserves the subtle ~0.7% organic cushion on expand.
+            double s = SpringEase.Evaluate(u, _morphDamping, _morphOmega);
+
+            switch (_morphKind)
+            {
+                case MorphKind.Expand:
+                {
+                    SetIslandShape(
+                        Lerp(_startWidth, WindowPositioningHelper.ExpandedWidth, s),
+                        Lerp(_startHeight, WindowPositioningHelper.ExpandedHeight, s),
+                        Lerp(_startOuterRadius, 23.0, s));
+
+                    if (compactBg != null)
+                    {
+                        // Keep compact ambient base steady while expanded ambient blooms in, then fade out seamlessly.
+                        double pCompactBg = CubicOut(SegmentProgress(elapsedMs, 120.0, 360.0));
+                        compactBg.Opacity = Lerp(_startCompactBgOpacity, 0.0, pCompactBg);
+                        if (elapsedMs >= 360.0)
+                        {
+                            compactBg.Visibility = Visibility.Hidden;
+                        }
+                    }
+
+                    if (expandedBackground != null)
+                    {
+                        double pExpBg = CubicOut(SegmentProgress(elapsedMs, 0.0, 360.0));
+                        expandedBackground.Opacity = Lerp(_startExpandedBackgroundOpacity, 1.0, pExpBg);
+                    }
+
+                    if (compactGrid != null)
+                    {
+                        double pCompact = CubicOut(SegmentProgress(elapsedMs, 0.0, 140.0));
+                        compactGrid.Opacity = Lerp(_startCompactOpacity, 0.0, pCompact);
+                        if (_targets.CompactScale != null)
+                        {
+                            double cs = Lerp(_startCompactScale, 0.94, pCompact);
+                            _targets.CompactScale.ScaleX = cs;
+                            _targets.CompactScale.ScaleY = cs;
+                        }
+
+                        if (elapsedMs >= 140.0)
+                        {
+                            compactGrid.Visibility = Visibility.Hidden;
+                        }
+                    }
+
+                    if (expandedGrid != null)
+                    {
+                        double pExpOp = CubicOut(SegmentProgress(elapsedMs, _isRetargeting ? 0.0 : 95.0, 415.0));
+                        expandedGrid.Opacity = Lerp(_startExpandedOpacity, 1.0, pExpOp);
+
+                        double pExpTransform = QuartOut(SegmentProgress(elapsedMs, _isRetargeting ? 0.0 : 75.0, 485.0));
+                        if (_targets.ExpandedScale != null)
+                        {
+                            double es = Lerp(_startExpandedScale, 1.0, pExpTransform);
+                            _targets.ExpandedScale.ScaleX = es;
+                            _targets.ExpandedScale.ScaleY = es;
+                        }
+
+                        if (_targets.ExpandedTranslate != null)
+                        {
+                            _targets.ExpandedTranslate.Y = Lerp(_startExpandedTranslateY, 0.0, pExpTransform);
+                        }
+                    }
+
+                    break;
+                }
+
+                case MorphKind.Collapse:
+                {
+                    SetIslandShape(
+                        Lerp(_startWidth, _morphTargetCompactWidth, s),
+                        Lerp(_startHeight, WindowPositioningHelper.CompactHeight, s),
+                        Lerp(_startOuterRadius, 16.0, s));
+
+                    double compactBgProgress = CubicOut(SegmentProgress(elapsedMs, 80.0, 360.0));
+                    if (compactBg != null)
+                    {
+                        compactBg.Opacity = Lerp(_startCompactBgOpacity, 1.0, compactBgProgress);
+                    }
+
+                    double expandedBgProgress = CubicOut(SegmentProgress(elapsedMs, 0.0, 260.0));
+                    if (expandedBackground != null)
+                    {
+                        expandedBackground.Opacity = Lerp(_startExpandedBackgroundOpacity, 0.0, expandedBgProgress);
+                        if (expandedBgProgress >= 1.0)
+                        {
+                            expandedBackground.Visibility = Visibility.Hidden;
+                            PauseWaterMotion();
+                        }
+                    }
+
+                    if (expandedGrid != null)
+                    {
+                        double pExpOp = CubicOut(SegmentProgress(elapsedMs, 0.0, 130.0));
+                        expandedGrid.Opacity = Lerp(_startExpandedOpacity, 0.0, pExpOp);
+
+                        double pExpTransform = CubicOut(SegmentProgress(elapsedMs, 0.0, 150.0));
+                        if (_targets.ExpandedScale != null)
+                        {
+                            double es = Lerp(_startExpandedScale, 0.93, pExpTransform);
+                            _targets.ExpandedScale.ScaleX = es;
+                            _targets.ExpandedScale.ScaleY = es;
+                        }
+
+                        if (_targets.ExpandedTranslate != null)
+                        {
+                            double targetY = _morphExpandDownwards ? -6.0 : 6.0;
+                            _targets.ExpandedTranslate.Y = Lerp(_startExpandedTranslateY, targetY, pExpTransform);
+                        }
+
+                        if (elapsedMs >= 150.0)
+                        {
+                            expandedGrid.Visibility = Visibility.Hidden;
+                        }
+                    }
+
+                    if (compactGrid != null)
+                    {
+                        double pCompactOp = CubicOut(SegmentProgress(elapsedMs, _isRetargeting ? 0.0 : 110.0, 360.0));
+                        compactGrid.Opacity = Lerp(_startCompactOpacity, 1.0, pCompactOp);
+
+                        double pCompactScale = QuartOut(SegmentProgress(elapsedMs, _isRetargeting ? 0.0 : 95.0, 405.0));
+                        if (_targets.CompactScale != null)
+                        {
+                            double cs = Lerp(_startCompactScale, 1.0, pCompactScale);
+                            _targets.CompactScale.ScaleX = cs;
+                            _targets.CompactScale.ScaleY = cs;
+                        }
+                    }
+
+                    break;
+                }
+
+                case MorphKind.CompactWidth:
+                    SetIslandShape(Lerp(_startWidth, _morphTargetCompactWidth, s), WindowPositioningHelper.CompactHeight, 16.0);
+                    break;
+            }
+        }
+
+        private void SetIslandShape(double width, double height, double radius)
+        {
+            if (_targets.IslandBorder is not { } border) return;
+
+            double clampedWidth = Math.Max(40.0, width);
+            double clampedHeight = Math.Max(20.0, height);
+            double clampedRadius = Math.Max(1.0, radius);
+
+            border.Width = clampedWidth;
+            border.Height = clampedHeight;
+            border.CornerRadius = new CornerRadius(clampedRadius);
+
+            if (_targets.ExpandedBackgroundOffset is { } offset)
+            {
+                double bgFullWidth = WindowPositioningHelper.ExpandedWidth + BackgroundOvershootBleed;
+                double halfBleed = BackgroundOvershootBleed / 2.0;
+
+                // Keep the expanded ambient canvas centered and full-bleed even through spring cushion overshoot.
+                offset.X = (clampedWidth - bgFullWidth) / 2.0;
+                offset.Y = border.VerticalAlignment == VerticalAlignment.Top
+                    ? -halfBleed
+                    : clampedHeight - WindowPositioningHelper.ExpandedHeight - halfBleed;
+            }
+
+            Thickness inset = border.BorderThickness;
+            double innerRadius = Math.Max(0.0, clampedRadius - inset.Left);
+            if (_targets.CompactAmbientBackground is { } background)
+            {
+                background.CornerRadius = new CornerRadius(innerRadius);
+            }
+
+            if (_targets.IslandContentClip is { } clip)
+            {
+                double innerW = Math.Max(0.0, clampedWidth - inset.Left - inset.Right);
+                double innerH = Math.Max(0.0, clampedHeight - inset.Top - inset.Bottom);
+                clip.Rect = new Rect(0, 0, innerW, innerH);
+                clip.RadiusX = innerRadius;
+                clip.RadiusY = innerRadius;
+            }
+        }
+
+        private void CompleteActiveMorph()
+        {
+            MorphKind completedKind = _morphKind;
+
+            Border? compactBg = _targets.CompactAmbientBackground;
+            FrameworkElement? expandedBackground = _targets.ExpandedBackground;
+            FrameworkElement? compactGrid = _targets.CompactContentGrid;
+            FrameworkElement? expandedGrid = _targets.ExpandedContentGrid;
+
+            switch (completedKind)
+            {
+                case MorphKind.Expand:
+                    SetIslandShape(WindowPositioningHelper.ExpandedWidth, WindowPositioningHelper.ExpandedHeight, 23.0);
+
+                    if (compactBg != null)
+                    {
+                        compactBg.Opacity = 0.0;
+                        compactBg.Visibility = Visibility.Hidden;
+                    }
+
+                    if (expandedBackground != null)
+                    {
+                        expandedBackground.Visibility = Visibility.Visible;
+                        expandedBackground.Opacity = 1.0;
+                    }
+
+                    if (compactGrid != null)
+                    {
+                        compactGrid.Opacity = 0.0;
+                        compactGrid.Visibility = Visibility.Hidden;
+                    }
+
+                    if (expandedGrid != null)
+                    {
+                        expandedGrid.Visibility = Visibility.Visible;
+                        expandedGrid.Opacity = 1.0;
+                    }
+
+                    if (_targets.ExpandedScale != null)
+                    {
+                        _targets.ExpandedScale.ScaleX = 1.0;
+                        _targets.ExpandedScale.ScaleY = 1.0;
+                    }
+
+                    if (_targets.ExpandedTranslate != null)
+                    {
+                        _targets.ExpandedTranslate.Y = 0.0;
+                    }
+                    break;
+
+                case MorphKind.Collapse:
+                    SetIslandShape(_morphTargetCompactWidth, WindowPositioningHelper.CompactHeight, 16.0);
+
+                    if (compactBg != null)
+                    {
+                        compactBg.Visibility = Visibility.Visible;
+                        compactBg.Opacity = 1.0;
+                    }
+
+                    if (compactGrid != null)
+                    {
+                        compactGrid.Visibility = Visibility.Visible;
+                        compactGrid.Opacity = 1.0;
+                    }
+
+                    if (_targets.CompactScale != null)
+                    {
+                        _targets.CompactScale.ScaleX = 1.0;
+                        _targets.CompactScale.ScaleY = 1.0;
+                    }
+
+                    if (expandedBackground != null)
+                    {
+                        expandedBackground.Opacity = 0.0;
+                        expandedBackground.Visibility = Visibility.Hidden;
+                    }
+
+                    PauseWaterMotion();
+
+                    if (expandedGrid != null)
+                    {
+                        expandedGrid.Opacity = 0.0;
+                        expandedGrid.Visibility = Visibility.Hidden;
+                    }
+
+                    break;
+
+                case MorphKind.CompactWidth:
+                    SetIslandShape(_morphTargetCompactWidth, WindowPositioningHelper.CompactHeight, 16.0);
+                    break;
+            }
+
+            StopMorphLoop();
+
+            _morphKind = MorphKind.None;
+            _isMorphing = false;
+
+            if (_lastIsVisible && !_lastIsHiddenByFullscreen)
+            {
+                if (_lastIsExpanded && _performanceMode != PerformanceMode.Eco)
+                {
+                    StartWaterMotion();
+                }
+                else if (!_lastIsExpanded && _lastIsPlaying)
+                {
+                    StartWaveMotion();
+                }
+            }
+        }
+
+        private void StartWaveMotion()
+        {
+            _isWaveRunning = true;
+            var sine = new SineEase { EasingMode = EasingMode.EaseInOut };
+
+            StartWaveBar(_targets.WaveScale1, 0.25, 0.90, 420, 0, sine);
+            StartWaveBar(_targets.WaveScale2, 0.35, 1.00, 320, 80, sine);
+            StartWaveBar(_targets.WaveScale3, 0.20, 0.95, 380, 150, sine);
+            StartWaveBar(_targets.WaveScale4, 0.30, 0.80, 450, 220, sine);
+        }
+
+        private void StartWaveBar(
+            ScaleTransform? scale,
+            double from,
+            double to,
+            int durationMs,
+            int beginMs,
+            IEasingFunction easing)
+        {
+            if (scale == null) return;
+
+            var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(durationMs))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(beginMs),
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = easing
+            };
+            Timeline.SetDesiredFrameRate(anim, _waveFps);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+        }
+
+        private void StopWaveMotion()
+        {
+            _isWaveRunning = false;
+
+            StopWaveBar(_targets.WaveScale1, 0.28);
+            StopWaveBar(_targets.WaveScale2, 0.50);
+            StopWaveBar(_targets.WaveScale3, 0.28);
+            StopWaveBar(_targets.WaveScale4, 0.38);
+        }
+
+        private static void StopWaveBar(ScaleTransform? scale, double idleScaleY)
+        {
+            if (scale == null) return;
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            scale.ScaleY = idleScaleY;
+        }
+
+        private void EnsureWaterClockPrewarmed()
+        {
+            if (_waterFps <= 0) return;
+
+            if (_waterClock == null || _waterClockFps != _waterFps)
+            {
+                TimeSpan elapsed = _waterClock?.CurrentTime ?? TimeSpan.Zero;
+                _waterClock?.Controller?.Remove();
+                _waterClock = CreateWaterClock(elapsed);
+                _waterClockFps = _waterFps;
+                _waterClock.Controller?.Pause();
+                _isWaterRunning = false;
+            }
+        }
+
+        private void StartWaterMotion()
+        {
+            if (_waterFps <= 0)
+            {
+                PauseWaterMotion();
+                return;
+            }
+
+            if (_waterClock == null || _waterClockFps != _waterFps)
+            {
+                TimeSpan elapsed = _waterClock?.CurrentTime ?? TimeSpan.Zero;
+                _waterClock?.Controller?.Remove();
+                _waterClock = CreateWaterClock(elapsed);
+                _waterClockFps = _waterFps;
+            }
+            else if (!_isWaterRunning)
+            {
+                _waterClock.Controller?.Resume();
+            }
+
+            _isWaterRunning = true;
+        }
+
+        private ClockGroup CreateWaterClock(TimeSpan elapsed)
+        {
+            var timeline = new ParallelTimeline
+            {
+                BeginTime = -elapsed,
+                Duration = Duration.Forever
+            };
+            Timeline.SetDesiredFrameRate(timeline, _waterFps);
+            var channels = new List<(Animatable Target, DependencyProperty Property)>();
+            var sine = new SineEase { EasingMode = EasingMode.EaseInOut };
+
+            void AddChannel(Animatable? target, DependencyProperty property, double from, double to, double seconds)
+            {
+                if (target == null || Math.Abs(to - from) < 1e-6) return;
+
+                // Offset the sine wave so its first value matches the static morph pose.
+                double baseValue = (double)target.GetAnimationBaseValue(property);
+                double fraction = Math.Clamp((baseValue - from) / (to - from), 0.0, 1.0);
+                double phase = Math.Acos(1.0 - (2.0 * fraction)) / Math.PI;
+                timeline.Children.Add(new DoubleAnimation(from, to, TimeSpan.FromSeconds(seconds))
+                {
+                    BeginTime = TimeSpan.FromSeconds(-seconds * phase),
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = sine
+                });
+                channels.Add((target, property));
+            }
+
+            AddChannel(_targets.GradientRotate, RotateTransform.AngleProperty, -18.0, 18.0, 10.5);
+            AddChannel(_targets.GradientTranslate, TranslateTransform.XProperty, -0.14, 0.14, 7.2);
+            AddChannel(_targets.GradientTranslate, TranslateTransform.YProperty, -0.10, 0.10, 8.8);
+            AddChannel(_targets.GradientScale, ScaleTransform.ScaleXProperty, 1.0, 1.20, 8.0);
+            AddChannel(_targets.GradientScale, ScaleTransform.ScaleYProperty, 1.0, 1.20, 8.0);
+            AddChannel(_targets.ExpandedColorStopMid1, GradientStop.OffsetProperty, 0.24, 0.40, 6.2);
+            AddChannel(_targets.ExpandedColorStopMid2, GradientStop.OffsetProperty, 0.50, 0.68, 7.8);
+            AddChannel(_targets.RadialTranslate, TranslateTransform.XProperty, 0.14, -0.14, 8.4);
+            AddChannel(_targets.RadialTranslate, TranslateTransform.YProperty, -0.10, 0.10, 6.6);
+            AddChannel(_targets.RadialScale, ScaleTransform.ScaleXProperty, 0.95, 1.25, 9.2);
+            AddChannel(_targets.RadialScale, ScaleTransform.ScaleYProperty, 0.95, 1.25, 9.2);
+
+            var clock = (ClockGroup)timeline.CreateClock(hasControllableRoot: true);
+            for (int i = 0; i < channels.Count; i++)
+            {
+                var (target, property) = channels[i];
+                target.ApplyAnimationClock(property, (AnimationClock)clock.Children[i]);
+            }
+
+            return clock;
+        }
+
+        private void PauseWaterMotion()
+        {
+            if (!_isWaterRunning) return;
+
+            _waterClock?.Controller?.Pause();
+            _isWaterRunning = false;
+        }
+
+        private void ApplyWaveBarTints(Color wave1, Color wave2, int durationMs)
+        {
+            SetBarTint(_targets.WaveBar1, wave1, durationMs);
+            SetBarTint(_targets.WaveBar2, LerpColor(wave1, wave2, 0.33), durationMs);
+            SetBarTint(_targets.WaveBar3, LerpColor(wave1, wave2, 0.67), durationMs);
+            SetBarTint(_targets.WaveBar4, wave2, durationMs);
+        }
+
+        private void SetBarTint(Border? bar, Color color, int durationMs)
+        {
+            if (bar == null) return;
+
+            if (bar.Background is not SolidColorBrush brush || brush.IsFrozen)
+            {
+                Color initial = bar.Background is SolidColorBrush existing ? existing.Color : color;
+                brush = new SolidColorBrush(initial);
+                bar.Background = brush;
+            }
+
+            if (durationMs <= 0)
+            {
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                brush.Color = color;
+                return;
+            }
+
+            var anim = new ColorAnimation(color, TimeSpan.FromMilliseconds(durationMs))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            Timeline.SetDesiredFrameRate(anim, _waveFps);
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+        }
+
+        private static void SetStopColorImmediate(GradientStop? stop, Color color)
+        {
+            if (stop == null) return;
+            stop.BeginAnimation(GradientStop.ColorProperty, null);
+            stop.Color = color;
+        }
+
+        private static void AnimateStopColor(
+            GradientStop? stop,
+            Color color,
+            TimeSpan duration,
+            IEasingFunction easing,
+            int fps)
+        {
+            if (stop == null) return;
+            var anim = new ColorAnimation(color, duration) { EasingFunction = easing };
+            Timeline.SetDesiredFrameRate(anim, fps);
+            stop.BeginAnimation(GradientStop.ColorProperty, anim);
+        }
+
+        private static Color LerpColor(Color a, Color b, double t)
+        {
+            byte r = (byte)Math.Clamp((int)Math.Round(a.R + ((b.R - a.R) * t)), 0, 255);
+            byte g = (byte)Math.Clamp((int)Math.Round(a.G + ((b.G - a.G) * t)), 0, 255);
+            byte bl = (byte)Math.Clamp((int)Math.Round(a.B + ((b.B - a.B) * t)), 0, 255);
+            return Color.FromRgb(r, g, bl);
+        }
+
+        private static double SegmentProgress(double elapsedMs, double startMs, double endMs)
+        {
+            if (elapsedMs <= startMs) return 0.0;
+            if (elapsedMs >= endMs) return 1.0;
+            return (elapsedMs - startMs) / (endMs - startMs);
+        }
+
+        private static double CubicOut(double t)
+        {
+            double inv = 1.0 - Math.Clamp(t, 0.0, 1.0);
+            return 1.0 - (inv * inv * inv);
+        }
+
+        private static double QuartOut(double t)
+        {
+            double inv = 1.0 - Math.Clamp(t, 0.0, 1.0);
+            double inv2 = inv * inv;
+            return 1.0 - (inv2 * inv2);
+        }
+
+        private static double Lerp(double a, double b, double t)
+            => a + ((b - a) * t);
+
+        private static double ResolveElementWidth(FrameworkElement? element, double fallback)
+        {
+            if (element == null) return fallback;
+            if (!double.IsNaN(element.Width) && element.Width > 0.0) return element.Width;
+            if (element.ActualWidth > 0.0) return element.ActualWidth;
+            return fallback;
+        }
+
+        private static double ResolveElementHeight(FrameworkElement? element, double fallback)
+        {
+            if (element == null) return fallback;
+            if (!double.IsNaN(element.Height) && element.Height > 0.0) return element.Height;
+            if (element.ActualHeight > 0.0) return element.ActualHeight;
+            return fallback;
+        }
+
+        private static DropShadowEffect CreateFrozenShadow(double blurRadius, double shadowDepth, double opacity)
+        {
+            var shadow = new DropShadowEffect
+            {
+                BlurRadius = blurRadius,
+                ShadowDepth = shadowDepth,
+                Opacity = opacity,
+                Color = Colors.Black
+            };
+            shadow.Freeze();
+            return shadow;
+        }
+    }
+}

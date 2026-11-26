@@ -3,75 +3,104 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Input;
-using System.Windows.Media;
-using Color = System.Windows.Media.Color;
 using System.Windows.Threading;
+using Application = System.Windows.Application;
+using Color = System.Windows.Media.Color;
+using ImageSource = System.Windows.Media.ImageSource;
 using DynamicIslandMedia.Helpers;
 using DynamicIslandMedia.Models;
 using DynamicIslandMedia.Services;
 
 namespace DynamicIslandMedia.ViewModels
 {
-    public class MainViewModel : INotifyPropertyChanged
+    public class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         private readonly WindowsMediaService _mediaService;
         private readonly AppSettings _settings;
+        private readonly PowerStateService _powerStateService;
+        private readonly SystemVolumeService _volumeService;
+
         private readonly DispatcherTimer _collapseTimer;
         private readonly DispatcherTimer _noMediaGraceTimer;
+        private readonly DispatcherTimer _settingsSaveTimer;
+        private readonly DispatcherTimer _volumeHudTimer;
 
         private MediaPlaybackInfo _currentMedia = new();
         private bool _isExpanded;
         private bool _isPinned;
-        private bool _isVisible = false;
+        private bool _isVisible;
         private bool _isMasterEnabled = true;
+        private bool _isHiddenByFullscreen;
         private string _islandPosition = AppSettings.PositionBottom;
         private double _edgeDistance = AppSettings.DefaultEdgeDistance;
 
+        private bool _isScrubbing;
+        private double _scrubPreviewRatio;
+        private bool _isDraggingWindow;
+        private bool _pendingLeaveCollapse;
+        private bool _hasPendingSettingsSave;
+
+        private int _volumePercent;
+        private bool _isMuted;
+        private bool _isVolumeHudVisible;
+        private bool _disposed;
+
         public event PropertyChangedEventHandler? PropertyChanged;
         public event Action? RequestResetPosition;
+        public Func<bool>? IsCursorInsideIsland { get; set; }
 
-        public MainViewModel(WindowsMediaService mediaService, AppSettings settings)
+        public MainViewModel(
+            WindowsMediaService mediaService,
+            AppSettings settings,
+            PowerStateService powerStateService,
+            SystemVolumeService volumeService)
         {
             _mediaService = mediaService;
             _settings = settings;
+            _powerStateService = powerStateService;
+            _volumeService = volumeService;
+
             _islandPosition = _settings.IslandPosition;
             _edgeDistance = _settings.EdgeDistance;
             _isMasterEnabled = _settings.IsMasterEnabled;
             _isPinned = _settings.IsPositionPinned;
 
+            var initialVolume = _volumeService.GetMasterVolume();
+            _volumePercent = initialVolume.VolumePercent;
+            _isMuted = initialVolume.IsMuted;
+
+            // 300ms grace delay on mouse leave so accidental edge exits don't snap-collapse
             _collapseTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(1800)
+                Interval = TimeSpan.FromMilliseconds(300)
             };
-            _collapseTimer.Tick += (s, e) =>
-            {
-                _collapseTimer.Stop();
-                if (IsExpanded)
-                {
-                    IsExpanded = false;
-                }
-            };
+            _collapseTimer.Tick += OnCollapseTimerTick;
 
             // 15-second grace period timer when active media stops
             _noMediaGraceTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(15)
             };
-            _noMediaGraceTimer.Tick += (s, e) =>
-            {
-                _noMediaGraceTimer.Stop();
-                if (!HasMedia && _isMasterEnabled)
-                {
-                    if (IsExpanded) IsExpanded = false;
-                    IsVisible = false;
-                }
-            };
+            _noMediaGraceTimer.Tick += OnNoMediaGraceTimerTick;
 
-            // Hook media events
+            // 250ms debounce for EdgeDistance slider persistence
+            _settingsSaveTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _settingsSaveTimer.Tick += OnSettingsSaveTimerTick;
+
+            // 1.2s auto-hide timer for inline Volume HUD
+            _volumeHudTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(1200)
+            };
+            _volumeHudTimer.Tick += OnVolumeHudTimerTick;
+
             _mediaService.MediaChanged += OnMediaChanged;
             _mediaService.TimelineUpdated += OnTimelineUpdated;
+            _powerStateService.PowerStateChanged += OnPowerStateChanged;
 
-            // Setup commands
             PlayPauseCommand = new RelayCommand(async () => await _mediaService.TogglePlayPauseAsync());
             NextCommand = new RelayCommand(async () => await _mediaService.SkipNextAsync());
             PreviousCommand = new RelayCommand(async () => await _mediaService.SkipPreviousAsync());
@@ -82,6 +111,7 @@ namespace DynamicIslandMedia.ViewModels
             ToggleVisibilityCommand = new RelayCommand(() => IsMasterEnabled = !IsMasterEnabled);
 
             UpdatePresenceVisibility();
+            SyncTimelineUpdatesEnabled();
         }
 
         public ICommand PlayPauseCommand { get; }
@@ -104,6 +134,7 @@ namespace DynamicIslandMedia.ViewModels
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(HasMedia));
                 OnPropertyChanged(nameof(IsPlaying));
+                OnPropertyChanged(nameof(IsLiveStream));
                 OnPropertyChanged(nameof(TrackTitle));
                 OnPropertyChanged(nameof(ArtistName));
                 OnPropertyChanged(nameof(AlbumTitle));
@@ -129,11 +160,16 @@ namespace DynamicIslandMedia.ViewModels
                 if (_isExpanded != value)
                 {
                     _isExpanded = value;
-                    OnPropertyChanged();
-                    if (_isExpanded)
+                    CancelCollapseTimer();
+                    SyncTimelineUpdatesEnabled();
+                    if (_isExpanded && !IsScrubbing)
                     {
-                        _collapseTimer.Stop();
+                        OnPropertyChanged(nameof(ProgressRatio));
+                        OnPropertyChanged(nameof(ProgressPercent));
+                        OnPropertyChanged(nameof(PositionString));
+                        OnPropertyChanged(nameof(DurationString));
                     }
+                    OnPropertyChanged();
                 }
             }
         }
@@ -187,46 +223,7 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     _isVisible = value;
                     OnPropertyChanged();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Presence-based visibility logic with 15-second grace period:
-        /// 1. When Master is OFF: Stays completely hidden. Cancels grace timer immediately.
-        /// 2. When Master is ON & active media exists: Visible immediately. Cancels any ticking grace timer.
-        /// 3. When Master is ON & active media stops: Keeps island visible and starts 15-second grace countdown.
-        ///    If no media session restarts within 15 seconds, automatically collapses and hides the island.
-        /// </summary>
-        public void UpdatePresenceVisibility()
-        {
-            if (!_isMasterEnabled)
-            {
-                _noMediaGraceTimer.Stop();
-                if (IsExpanded) IsExpanded = false;
-                IsVisible = false;
-                return;
-            }
-
-            if (HasMedia)
-            {
-                // New media session or playback active: cancel grace countdown and ensure visible
-                _noMediaGraceTimer.Stop();
-                IsVisible = true;
-            }
-            else
-            {
-                // No active media: if currently visible, start 15s grace countdown before auto-hiding
-                if (IsVisible)
-                {
-                    if (!_noMediaGraceTimer.IsEnabled)
-                    {
-                        _noMediaGraceTimer.Start();
-                    }
-                }
-                else
-                {
-                    _noMediaGraceTimer.Stop();
+                    SyncTimelineUpdatesEnabled();
                 }
             }
         }
@@ -236,7 +233,10 @@ namespace DynamicIslandMedia.ViewModels
             get => _islandPosition;
             set
             {
-                var normalized = string.Equals(value, "Top", StringComparison.OrdinalIgnoreCase) ? "Top" : "Bottom";
+                var normalized = string.Equals(value, AppSettings.PositionTop, StringComparison.OrdinalIgnoreCase)
+                    ? AppSettings.PositionTop
+                    : AppSettings.PositionBottom;
+
                 if (_islandPosition != normalized)
                 {
                     _islandPosition = normalized;
@@ -252,10 +252,10 @@ namespace DynamicIslandMedia.ViewModels
 
         public bool IsTopPosition
         {
-            get => string.Equals(_islandPosition, "Top", StringComparison.OrdinalIgnoreCase);
+            get => string.Equals(_islandPosition, AppSettings.PositionTop, StringComparison.OrdinalIgnoreCase);
             set
             {
-                if (value) IslandPosition = "Top";
+                if (value) IslandPosition = AppSettings.PositionTop;
             }
         }
 
@@ -264,12 +264,12 @@ namespace DynamicIslandMedia.ViewModels
             get => !IsTopPosition;
             set
             {
-                if (value) IslandPosition = "Bottom";
+                if (value) IslandPosition = AppSettings.PositionBottom;
             }
         }
 
         public string DistanceLabelText =>
-            string.Equals(IslandPosition, "Top", StringComparison.OrdinalIgnoreCase)
+            IsTopPosition
                 ? "Distance from Top Screen Edge:"
                 : "Distance from Bottom Screen Edge:";
 
@@ -278,11 +278,14 @@ namespace DynamicIslandMedia.ViewModels
             get => _edgeDistance;
             set
             {
-                if (Math.Abs(_edgeDistance - value) > 0.01)
+                var clamped = Math.Clamp(value, 0.0, 80.0);
+                if (Math.Abs(_edgeDistance - clamped) > 0.01)
                 {
-                    _edgeDistance = value;
-                    _settings.EdgeDistance = value;
-                    _settings.Save();
+                    _edgeDistance = clamped;
+                    _settings.EdgeDistance = clamped;
+                    _hasPendingSettingsSave = true;
+                    _settingsSaveTimer.Stop();
+                    _settingsSaveTimer.Start();
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(BottomMargin));
                 }
@@ -295,8 +298,114 @@ namespace DynamicIslandMedia.ViewModels
             set => EdgeDistance = value;
         }
 
+        public PerformanceMode PerformanceMode
+        {
+            get => _settings.PerformanceMode;
+            set
+            {
+                if (_settings.PerformanceMode != value)
+                {
+                    _settings.PerformanceMode = value;
+                    _settings.Save();
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(IsEcoMode));
+                    OnPropertyChanged(nameof(IsBalancedMode));
+                    OnPropertyChanged(nameof(IsHighMode));
+                    OnPropertyChanged(nameof(EffectivePerformanceMode));
+                    OnPropertyChanged(nameof(PerformanceModeDescription));
+                }
+            }
+        }
+
+        public bool IsEcoMode
+        {
+            get => PerformanceMode == PerformanceMode.Eco;
+            set { if (value) PerformanceMode = PerformanceMode.Eco; }
+        }
+
+        public bool IsBalancedMode
+        {
+            get => PerformanceMode == PerformanceMode.Balanced;
+            set { if (value) PerformanceMode = PerformanceMode.Balanced; }
+        }
+
+        public bool IsHighMode
+        {
+            get => PerformanceMode == PerformanceMode.High;
+            set { if (value) PerformanceMode = PerformanceMode.High; }
+        }
+
+        public PerformanceMode EffectivePerformanceMode =>
+            _powerStateService.ResolveEffectiveMode(_settings.PerformanceMode, _settings.AutoEcoOnBattery);
+
+        public string PerformanceModeDescription
+        {
+            get
+            {
+                string baseDesc = PerformanceMode switch
+                {
+                    PerformanceMode.Eco => "Static ambient gradient, 18 FPS wave bars, shadows off.",
+                    PerformanceMode.Balanced => "Fluid water at 24 FPS, 24 FPS wave bars, subtle artwork shadow.",
+                    PerformanceMode.High => "120 FPS spring morph, 45 FPS fluid water, 40 FPS wave bars, full artwork shadow.",
+                    _ => string.Empty
+                };
+
+                return EffectivePerformanceMode != PerformanceMode
+                    ? $"{baseDesc} (Eco active on battery)"
+                    : baseDesc;
+            }
+        }
+
+        public bool AutoEcoOnBattery
+        {
+            get => _settings.AutoEcoOnBattery;
+            set
+            {
+                if (_settings.AutoEcoOnBattery != value)
+                {
+                    _settings.AutoEcoOnBattery = value;
+                    _settings.Save();
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(EffectivePerformanceMode));
+                    OnPropertyChanged(nameof(PerformanceModeDescription));
+                }
+            }
+        }
+
+        public bool AutoExpandOnHover
+        {
+            get => _settings.AutoExpandOnHover;
+            set
+            {
+                if (_settings.AutoExpandOnHover != value)
+                {
+                    _settings.AutoExpandOnHover = value;
+                    _settings.Save();
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool StartWithWindows
+        {
+            get => _settings.StartWithWindows;
+            set
+            {
+                if (_settings.StartWithWindows != value)
+                {
+                    _settings.StartWithWindows = value;
+                    _settings.Save(syncStartupRegistry: true);
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IsOnBattery => _powerStateService.IsOnBattery;
+        public string PowerSourceLabel => _powerStateService.PowerSourceLabel;
+
         public bool HasMedia => CurrentMedia.HasMedia;
         public bool IsPlaying => CurrentMedia.IsPlaying;
+        public bool IsLiveStream => CurrentMedia.IsLiveStream;
 
         public string TrackTitle => string.IsNullOrWhiteSpace(CurrentMedia.Title) ? "No media playing" : CurrentMedia.Title;
         public string ArtistName => string.IsNullOrWhiteSpace(CurrentMedia.Artist) ? "Media Island" : CurrentMedia.Artist;
@@ -305,14 +414,145 @@ namespace DynamicIslandMedia.ViewModels
 
         public ImageSource AlbumArt => CurrentMedia.AlbumArt ?? IconHelper.GetFallbackAlbumArt();
 
-        public double ProgressRatio => CurrentMedia.ProgressRatio;
-        public double ProgressPercent => CurrentMedia.ProgressRatio * 100.0;
+        public bool IsScrubbing
+        {
+            get => _isScrubbing;
+            private set
+            {
+                if (_isScrubbing != value)
+                {
+                    _isScrubbing = value;
+                    OnPropertyChanged();
+                    ResumePendingCollapseIfIdle();
+                }
+            }
+        }
 
-        public string PositionString => FormatTime(CurrentMedia.Position);
-        public string DurationString => FormatTime(CurrentMedia.Duration);
+        public bool IsDraggingWindow
+        {
+            get => _isDraggingWindow;
+            set
+            {
+                if (_isDraggingWindow != value)
+                {
+                    _isDraggingWindow = value;
+                    if (_isDraggingWindow)
+                    {
+                        _collapseTimer.Stop();
+                    }
+                    OnPropertyChanged();
+                    ResumePendingCollapseIfIdle();
+                }
+            }
+        }
+
+        public int VolumePercent
+        {
+            get => _volumePercent;
+            private set
+            {
+                if (_volumePercent != value)
+                {
+                    _volumePercent = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IsMuted
+        {
+            get => _isMuted;
+            private set
+            {
+                if (_isMuted != value)
+                {
+                    _isMuted = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IsVolumeHudVisible
+        {
+            get => _isVolumeHudVisible;
+            private set
+            {
+                if (_isVolumeHudVisible != value)
+                {
+                    _isVolumeHudVisible = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public double ProgressRatio => IsScrubbing ? _scrubPreviewRatio : CurrentMedia.ProgressRatio;
+        public double ProgressPercent => ProgressRatio * 100.0;
+
+        public string PositionString
+        {
+            get
+            {
+                if (IsScrubbing && CurrentMedia.Duration > TimeSpan.Zero)
+                {
+                    var previewPos = TimeSpan.FromTicks((long)(CurrentMedia.Duration.Ticks * _scrubPreviewRatio));
+                    return FormatTime(previewPos);
+                }
+                return FormatTime(CurrentMedia.Position);
+            }
+        }
+
+        public string DurationString => IsLiveStream ? "LIVE" : FormatTime(CurrentMedia.Duration);
+
+        /// <summary>
+        /// Presence-based visibility logic with 15-second grace period:
+        /// 1. When Master is OFF: Stays completely hidden. Cancels grace timer immediately.
+        /// 2. When Master is ON &amp; active media exists: Visible immediately. Cancels any ticking grace timer.
+        /// 3. When Master is ON &amp; active media stops: Keeps island visible and starts 15-second grace countdown.
+        ///    If no media session restarts within 15 seconds, automatically collapses and hides the island.
+        /// </summary>
+        public void UpdatePresenceVisibility()
+        {
+            if (!_isMasterEnabled)
+            {
+                _noMediaGraceTimer.Stop();
+                if (IsExpanded) IsExpanded = false;
+                IsVisible = false;
+                return;
+            }
+
+            if (HasMedia)
+            {
+                _noMediaGraceTimer.Stop();
+                IsVisible = true;
+            }
+            else
+            {
+                if (IsVisible)
+                {
+                    if (!_noMediaGraceTimer.IsEnabled)
+                    {
+                        _noMediaGraceTimer.Start();
+                    }
+                }
+                else
+                {
+                    _noMediaGraceTimer.Stop();
+                }
+            }
+        }
+
+        public void SetHiddenByFullscreen(bool hidden)
+        {
+            if (_isHiddenByFullscreen != hidden)
+            {
+                _isHiddenByFullscreen = hidden;
+                SyncTimelineUpdatesEnabled();
+            }
+        }
 
         public void OnMouseEnterIsland()
         {
+            _pendingLeaveCollapse = false;
             _collapseTimer.Stop();
             if (_settings.AutoExpandOnHover && !_isExpanded && HasMedia)
             {
@@ -322,10 +562,90 @@ namespace DynamicIslandMedia.ViewModels
 
         public void OnMouseLeaveIsland()
         {
-            if (IsExpanded)
+            if (!IsExpanded)
             {
+                return;
+            }
+
+            if (IsScrubbing || IsDraggingWindow)
+            {
+                _pendingLeaveCollapse = true;
                 _collapseTimer.Stop();
-                IsExpanded = false;
+                return;
+            }
+
+            _pendingLeaveCollapse = false;
+            _collapseTimer.Stop();
+            _collapseTimer.Start();
+        }
+
+        public void CancelCollapseTimer()
+        {
+            _pendingLeaveCollapse = false;
+            _collapseTimer.Stop();
+        }
+
+        public void AdjustVolumeByWheel(int wheelDelta)
+        {
+            if (wheelDelta == 0) return;
+
+            float delta = (wheelDelta / 120.0f) * 0.02f;
+            var (volumePercent, isMuted) = _volumeService.AdjustMasterVolume(delta);
+            VolumePercent = volumePercent;
+            IsMuted = isMuted;
+
+            IsVolumeHudVisible = true;
+            _volumeHudTimer.Stop();
+            _volumeHudTimer.Start();
+        }
+
+        public void BeginSeekScrub()
+        {
+            if (IsLiveStream || CurrentMedia.Duration <= TimeSpan.Zero)
+            {
+                return;
+            }
+
+            _collapseTimer.Stop();
+            _scrubPreviewRatio = CurrentMedia.ProgressRatio;
+            IsScrubbing = true;
+        }
+
+        public void UpdateSeekPreview(double ratio)
+        {
+            if (!IsScrubbing)
+            {
+                return;
+            }
+
+            _scrubPreviewRatio = Math.Clamp(ratio, 0.0, 1.0);
+            OnPropertyChanged(nameof(ProgressRatio));
+            OnPropertyChanged(nameof(ProgressPercent));
+            OnPropertyChanged(nameof(PositionString));
+        }
+
+        public async Task CommitSeekScrubAsync(double ratio)
+        {
+            double clamped = Math.Clamp(ratio, 0.0, 1.0);
+            IsScrubbing = false;
+
+            if (!IsLiveStream && CurrentMedia.Duration > TimeSpan.Zero)
+            {
+                var targetTicks = (long)(CurrentMedia.Duration.Ticks * clamped);
+                await _mediaService.SeekAsync(new TimeSpan(targetTicks));
+            }
+
+            OnPropertyChanged(nameof(ProgressRatio));
+            OnPropertyChanged(nameof(ProgressPercent));
+            OnPropertyChanged(nameof(PositionString));
+        }
+
+        public async Task SeekToRatioAsync(double ratio)
+        {
+            if (!IsLiveStream && CurrentMedia.Duration > TimeSpan.Zero)
+            {
+                var targetTicks = (long)(CurrentMedia.Duration.Ticks * Math.Clamp(ratio, 0.0, 1.0));
+                await _mediaService.SeekAsync(new TimeSpan(targetTicks));
             }
         }
 
@@ -339,37 +659,134 @@ namespace DynamicIslandMedia.ViewModels
             RequestResetPosition?.Invoke();
         }
 
-        public void CancelCollapseTimer()
+        public void ResetAllSettingsToDefault()
         {
-            _collapseTimer.Stop();
+            _settingsSaveTimer.Stop();
+            _hasPendingSettingsSave = false;
+
+            IslandPosition = AppSettings.PositionBottom;
+            EdgeDistance = AppSettings.DefaultEdgeDistance;
+            _settingsSaveTimer.Stop();
+            _hasPendingSettingsSave = false;
+
+            PerformanceMode = PerformanceMode.Balanced;
+            AutoEcoOnBattery = true;
+            AutoExpandOnHover = true;
+            _settings.AutoHideWhenIdle = false;
+            StartWithWindows = false;
+
+            IsPinned = false;
+            _settings.PinnedLeft = null;
+            _settings.PinnedTop = null;
+            _settings.PinnedExpandDirection = null;
+
+            _settings.Save(syncStartupRegistry: true);
+            UpdatePresenceVisibility();
+            RequestResetPosition?.Invoke();
         }
 
-        public async Task SeekToRatioAsync(double ratio)
+        public void FlushPendingSaves(bool syncStartupRegistry = false)
         {
-            if (CurrentMedia.Duration > TimeSpan.Zero)
+            _settingsSaveTimer.Stop();
+            if (_hasPendingSettingsSave || syncStartupRegistry)
             {
-                var targetTicks = (long)(CurrentMedia.Duration.Ticks * Math.Clamp(ratio, 0.0, 1.0));
-                await _mediaService.SeekAsync(new TimeSpan(targetTicks));
+                _hasPendingSettingsSave = false;
+                _settings.Save(syncStartupRegistry);
             }
+        }
+
+        private void SyncTimelineUpdatesEnabled()
+        {
+            bool shouldTick = IsVisible && !_isHiddenByFullscreen && IsExpanded;
+            _mediaService.SetTimelineUpdatesEnabled(shouldTick);
+        }
+
+        private void ResumePendingCollapseIfIdle()
+        {
+            if (_pendingLeaveCollapse && !IsScrubbing && !IsDraggingWindow && IsExpanded)
+            {
+                _pendingLeaveCollapse = false;
+                _collapseTimer.Stop();
+                _collapseTimer.Start();
+            }
+        }
+
+        private void OnCollapseTimerTick(object? sender, EventArgs e)
+        {
+            _collapseTimer.Stop();
+            if (IsScrubbing || IsDraggingWindow)
+            {
+                _pendingLeaveCollapse = true;
+                return;
+            }
+            if (IsCursorInsideIsland?.Invoke() == true)
+            {
+                return;
+            }
+            if (IsExpanded)
+            {
+                IsExpanded = false;
+            }
+        }
+
+        private void OnNoMediaGraceTimerTick(object? sender, EventArgs e)
+        {
+            _noMediaGraceTimer.Stop();
+            if (!HasMedia && _isMasterEnabled)
+            {
+                if (IsExpanded) IsExpanded = false;
+                IsVisible = false;
+            }
+        }
+
+        private void OnSettingsSaveTimerTick(object? sender, EventArgs e)
+        {
+            _settingsSaveTimer.Stop();
+            if (_hasPendingSettingsSave)
+            {
+                _hasPendingSettingsSave = false;
+                _settings.Save();
+            }
+        }
+
+        private void OnVolumeHudTimerTick(object? sender, EventArgs e)
+        {
+            _volumeHudTimer.Stop();
+            IsVolumeHudVisible = false;
         }
 
         private void OnMediaChanged(object? sender, MediaPlaybackInfo info)
         {
-            App.Current.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 CurrentMedia = info;
                 UpdatePresenceVisibility();
+                SyncTimelineUpdatesEnabled();
             });
         }
 
         private void OnTimelineUpdated(object? sender, TimeSpan position)
         {
-            App.Current.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
             {
-                OnPropertyChanged(nameof(ProgressRatio));
-                OnPropertyChanged(nameof(ProgressPercent));
-                OnPropertyChanged(nameof(PositionString));
-                OnPropertyChanged(nameof(DurationString));
+                if (!IsScrubbing)
+                {
+                    OnPropertyChanged(nameof(ProgressRatio));
+                    OnPropertyChanged(nameof(ProgressPercent));
+                    OnPropertyChanged(nameof(PositionString));
+                    OnPropertyChanged(nameof(DurationString));
+                }
+            });
+        }
+
+        private void OnPowerStateChanged(object? sender, bool isOnBattery)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                OnPropertyChanged(nameof(IsOnBattery));
+                OnPropertyChanged(nameof(PowerSourceLabel));
+                OnPropertyChanged(nameof(EffectivePerformanceMode));
+                OnPropertyChanged(nameof(PerformanceModeDescription));
             });
         }
 
@@ -382,9 +799,40 @@ namespace DynamicIslandMedia.ViewModels
             return $"{time.Minutes:D2}:{time.Seconds:D2}";
         }
 
+        public string FormatTimeForRatio(double ratio)
+        {
+            if (CurrentMedia.Duration <= TimeSpan.Zero)
+            {
+                return "00:00";
+            }
+
+            var target = TimeSpan.FromTicks((long)(CurrentMedia.Duration.Ticks * Math.Clamp(ratio, 0.0, 1.0)));
+            return FormatTime(target);
+        }
+
         private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            _collapseTimer.Stop();
+            _noMediaGraceTimer.Stop();
+            _settingsSaveTimer.Stop();
+            _volumeHudTimer.Stop();
+
+            _collapseTimer.Tick -= OnCollapseTimerTick;
+            _noMediaGraceTimer.Tick -= OnNoMediaGraceTimerTick;
+            _settingsSaveTimer.Tick -= OnSettingsSaveTimerTick;
+            _volumeHudTimer.Tick -= OnVolumeHudTimerTick;
+
+            _mediaService.MediaChanged -= OnMediaChanged;
+            _mediaService.TimelineUpdated -= OnTimelineUpdated;
+            _powerStateService.PowerStateChanged -= OnPowerStateChanged;
         }
     }
 }

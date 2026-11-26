@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -65,8 +66,7 @@ namespace DynamicIslandMedia.Helpers
                 int width = source.PixelWidth;
                 int height = source.PixelHeight;
                 int stride = width * 4;
-                byte[] rawPixels = new byte[height * stride];
-                source.CopyPixels(rawPixels, stride, 0);
+                int byteCount = height * stride;
 
                 int stepX = Math.Max(1, width / 48);
                 int stepY = Math.Max(1, height / 48);
@@ -74,30 +74,40 @@ namespace DynamicIslandMedia.Helpers
                 const int step = 24;
                 var bucketAccumulators = new Dictionary<int, (long SumR, long SumG, long SumB, int Count)>();
 
-                for (int y = 0; y < height; y += stepY)
+                byte[] rawPixels = ArrayPool<byte>.Shared.Rent(byteCount);
+                try
                 {
-                    int rowOffset = y * stride;
-                    for (int x = 0; x < width; x += stepX)
+                    source.CopyPixels(rawPixels, stride, 0);
+
+                    for (int y = 0; y < height; y += stepY)
                     {
-                        int i = rowOffset + (x * 4);
-                        byte b = rawPixels[i];
-                        byte g = rawPixels[i + 1];
-                        byte r = rawPixels[i + 2];
-                        byte a = rawPixels[i + 3];
-
-                        if (a < 64) continue; // Skip transparent pixels
-
-                        int key = ((r / step) << 16) | ((g / step) << 8) | (b / step);
-
-                        if (!bucketAccumulators.TryGetValue(key, out var acc))
+                        int rowOffset = y * stride;
+                        for (int x = 0; x < width; x += stepX)
                         {
-                            bucketAccumulators[key] = (r, g, b, 1);
-                        }
-                        else
-                        {
-                            bucketAccumulators[key] = (acc.SumR + r, acc.SumG + g, acc.SumB + b, acc.Count + 1);
+                            int i = rowOffset + (x * 4);
+                            byte b = rawPixels[i];
+                            byte g = rawPixels[i + 1];
+                            byte r = rawPixels[i + 2];
+                            byte a = rawPixels[i + 3];
+
+                            if (a < 64) continue; // Skip transparent pixels
+
+                            int key = ((r / step) << 16) | ((g / step) << 8) | (b / step);
+
+                            if (!bucketAccumulators.TryGetValue(key, out var acc))
+                            {
+                                bucketAccumulators[key] = (r, g, b, 1);
+                            }
+                            else
+                            {
+                                bucketAccumulators[key] = (acc.SumR + r, acc.SumG + g, acc.SumB + b, acc.Count + 1);
+                            }
                         }
                     }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rawPixels);
                 }
 
                 if (bucketAccumulators.Count == 0)
@@ -182,6 +192,39 @@ namespace DynamicIslandMedia.Helpers
                 Debug.WriteLine($"[AlbumColorExtractor] Error: {ex.Message}");
                 return (FallbackColor1, FallbackColor2);
             }
+        }
+
+        /// <summary>
+        /// Clamps HSL lightness to [0.16, 0.62] so bright album covers never wash out white foreground text.
+        /// </summary>
+        public static (Color Ambient1, Color Ambient2) PrepareAmbientColors(Color primary, Color secondary)
+        {
+            return (ClampAmbientColor(primary), ClampAmbientColor(secondary));
+        }
+
+        /// <summary>
+        /// Ensures vibrant wave bar tints against the #0B0B10 obsidian background
+        /// (lightness [0.56, 0.78], saturation >= 0.48).
+        /// </summary>
+        public static (Color Wave1, Color Wave2) PrepareWaveColors(Color primary, Color secondary)
+        {
+            return (BoostWaveColor(primary, 225.0), BoostWaveColor(secondary, 295.0));
+        }
+
+        private static Color ClampAmbientColor(Color color)
+        {
+            RgbToHsl(color.R, color.G, color.B, out double h, out double s, out double l);
+            double clampedL = Math.Clamp(l, 0.16, 0.62);
+            return HslToRgbColor(h, s, clampedL);
+        }
+
+        private static Color BoostWaveColor(Color color, double neutralFallbackHue)
+        {
+            RgbToHsl(color.R, color.G, color.B, out double h, out double s, out double l);
+            double targetH = s < 0.08 ? neutralFallbackHue : h;
+            double targetS = Math.Max(s, 0.48);
+            double targetL = Math.Clamp(l, 0.56, 0.78);
+            return HslToRgbColor(targetH, targetS, targetL);
         }
 
         private static bool IsDistinct(ColorCluster a, ColorCluster b)
