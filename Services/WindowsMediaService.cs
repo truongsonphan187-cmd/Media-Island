@@ -26,9 +26,10 @@ namespace DynamicIslandMedia.Services
         private TimeSpan _timelineBasePosition = TimeSpan.Zero;
         private bool _disposed;
 
-        // Album art & color cache keyed by (TrackCacheKey, ThumbnailSize)
+        // Album art & color cache keyed by (TrackCacheKey, ThumbnailSize, ThumbnailHash)
         private string? _cachedTrackKey;
         private ulong _cachedThumbnailSize;
+        private ulong _cachedThumbnailHash;
         private ImageSource? _cachedAlbumArt;
         private Color _cachedPrimaryColor;
         private Color _cachedSecondaryColor;
@@ -168,7 +169,7 @@ namespace DynamicIslandMedia.Services
             {
                 if (_disposed) return;
                 SwitchSessionLocked(newSession);
-                await RefreshMediaLockedAsync(retryCount: 0);
+                await RefreshMediaLockedAsync(retryCount: 0, checkThumbnailStream: true);
             }
             finally
             {
@@ -182,13 +183,13 @@ namespace DynamicIslandMedia.Services
         private async void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
         {
             if (_disposed || sender != _currentSession) return;
-            await RefreshMediaAsync();
+            await RefreshMediaInternalAsync(checkThumbnailStream: false);
         }
 
         private async void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
         {
             if (_disposed || sender != _currentSession) return;
-            await RefreshMediaAsync();
+            await RefreshMediaInternalAsync(checkThumbnailStream: true);
         }
 
         private async void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
@@ -217,7 +218,10 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        public async Task RefreshMediaAsync()
+        public Task RefreshMediaAsync()
+            => RefreshMediaInternalAsync(checkThumbnailStream: true);
+
+        private async Task RefreshMediaInternalAsync(bool checkThumbnailStream)
         {
             if (_disposed) return;
             try
@@ -232,7 +236,7 @@ namespace DynamicIslandMedia.Services
             try
             {
                 if (_disposed) return;
-                await RefreshMediaLockedAsync(retryCount: 0);
+                await RefreshMediaLockedAsync(retryCount: 0, checkThumbnailStream);
             }
             finally
             {
@@ -243,7 +247,7 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        private async Task RefreshMediaLockedAsync(int retryCount)
+        private async Task RefreshMediaLockedAsync(int retryCount, bool checkThumbnailStream)
         {
             if (_disposed) return;
 
@@ -251,6 +255,7 @@ namespace DynamicIslandMedia.Services
             {
                 _timelineBasePosition = TimeSpan.Zero;
                 _timelineTimer.Stop();
+                ClearArtworkCache();
                 CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
                 MediaChanged?.Invoke(this, CurrentMedia);
                 return;
@@ -272,13 +277,14 @@ namespace DynamicIslandMedia.Services
                         if (altSession != null && altSession != _currentSession)
                         {
                             SwitchSessionLocked(altSession);
-                            await RefreshMediaLockedAsync(retryCount + 1);
+                            await RefreshMediaLockedAsync(retryCount + 1, checkThumbnailStream: true);
                             return;
                         }
                     }
 
                     _timelineBasePosition = TimeSpan.Zero;
                     _timelineTimer.Stop();
+                    ClearArtworkCache();
                     CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
                     MediaChanged?.Invoke(this, CurrentMedia);
                     return;
@@ -313,7 +319,7 @@ namespace DynamicIslandMedia.Services
                         : ClampPosition(basePosition, duration)
                 };
 
-                await PopulateAlbumArtAndColorsAsync(info, mediaProps?.Thumbnail);
+                await PopulateAlbumArtAndColorsAsync(info, mediaProps?.Thumbnail, checkThumbnailStream);
 
                 CurrentMedia = info;
                 UpdateTimelineTimerState();
@@ -327,14 +333,19 @@ namespace DynamicIslandMedia.Services
 
         private async Task PopulateAlbumArtAndColorsAsync(
             MediaPlaybackInfo info,
-            Windows.Storage.Streams.IRandomAccessStreamReference? thumbnailRef)
+            Windows.Storage.Streams.IRandomAccessStreamReference? thumbnailRef,
+            bool checkThumbnailStream)
         {
             string trackKey = info.TrackCacheKey;
             bool hasTrackMetadata = !string.IsNullOrWhiteSpace(info.Title);
             bool hasThumbnail = thumbnailRef != null;
 
-            // Reuse cached artwork & colors without opening WinRT stream or running AlbumColorExtractor
-            if (hasTrackMetadata &&
+            // Only skip opening the WinRT thumbnail stream on pure PlaybackInfo updates (e.g. Play/Pause)
+            // for the same track. MediaPropertiesChanged MUST inspect the actual thumbnail bytes because
+            // browsers (Edge/Chrome YouTube) often emit the new title first while still holding the previous
+            // video's thumbnail, then fire a second MediaPropertiesChanged once the new cover finishes loading.
+            if (!checkThumbnailStream &&
+                hasTrackMetadata &&
                 _cachedTrackKey == trackKey &&
                 _cachedAlbumArt != null &&
                 ((hasThumbnail && _cachedThumbnailSize > 0) || (!hasThumbnail && _cachedThumbnailSize == 0)))
@@ -346,6 +357,7 @@ namespace DynamicIslandMedia.Services
             }
 
             ulong thumbnailSize = 0;
+            ulong thumbnailHash = 0;
 
             if (thumbnailRef != null)
             {
@@ -356,9 +368,17 @@ namespace DynamicIslandMedia.Services
                     {
                         thumbnailSize = stream.Size;
 
+                        using var netStream = stream.AsStreamForRead();
+                        using var memoryStream = new MemoryStream((int)Math.Min(thumbnailSize, 512 * 1024));
+                        await netStream.CopyToAsync(memoryStream);
+                        byte[] rawBytes = memoryStream.GetBuffer();
+                        int byteLength = (int)memoryStream.Length;
+                        thumbnailHash = ComputeFnv1aHash64(rawBytes, byteLength);
+
                         if (hasTrackMetadata &&
                             _cachedTrackKey == trackKey &&
                             _cachedThumbnailSize == thumbnailSize &&
+                            _cachedThumbnailHash == thumbnailHash &&
                             _cachedAlbumArt != null)
                         {
                             info.AlbumArt = _cachedAlbumArt;
@@ -367,9 +387,6 @@ namespace DynamicIslandMedia.Services
                             return;
                         }
 
-                        using var netStream = stream.AsStreamForRead();
-                        using var memoryStream = new MemoryStream();
-                        await netStream.CopyToAsync(memoryStream);
                         memoryStream.Position = 0;
 
                         var bitmap = new BitmapImage();
@@ -405,10 +422,32 @@ namespace DynamicIslandMedia.Services
             {
                 _cachedTrackKey = trackKey;
                 _cachedThumbnailSize = thumbnailSize;
+                _cachedThumbnailHash = thumbnailHash;
                 _cachedAlbumArt = info.AlbumArt;
                 _cachedPrimaryColor = info.PrimaryColor;
                 _cachedSecondaryColor = info.SecondaryColor;
             }
+        }
+
+        private void ClearArtworkCache()
+        {
+            _cachedTrackKey = null;
+            _cachedThumbnailSize = 0;
+            _cachedThumbnailHash = 0;
+            _cachedAlbumArt = null;
+        }
+
+        private static ulong ComputeFnv1aHash64(byte[] buffer, int length)
+        {
+            const ulong offsetBasis = 14695981039346656037UL;
+            const ulong prime = 1099511628211UL;
+            ulong hash = offsetBasis;
+            for (int i = 0; i < length; i++)
+            {
+                hash ^= buffer[i];
+                hash *= prime;
+            }
+            return hash;
         }
 
         private void SyncTimelineLocked()
