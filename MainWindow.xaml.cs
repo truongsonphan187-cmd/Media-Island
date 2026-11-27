@@ -23,11 +23,28 @@ namespace DynamicIslandMedia
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int WM_WINDOWPOSCHANGED = 0x0047;
+        private const uint SWP_NOZORDER = 0x0004;
         private const int MA_NOACTIVATE = 3;
+
+        private static readonly uint WM_TASKBARCREATED = RegisterWindowMessage("TaskbarCreated");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public uint flags;
+        }
 
         private readonly MainViewModel _viewModel;
         private readonly AppSettings _settings;
         private readonly FullscreenDetectionService _fullscreenDetector;
+        private readonly TaskbarOverlayGuardService _taskbarGuard;
         private IslandAnimationController? _animController;
 
         private IntPtr _hwnd;
@@ -57,6 +74,9 @@ namespace DynamicIslandMedia
         [DllImport("user32.dll", EntryPoint = "SetWindowLong", SetLastError = true)]
         private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
 
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern uint RegisterWindowMessage(string lpString);
+
         public MainWindow(MainViewModel viewModel)
         {
             InitializeComponent();
@@ -66,6 +86,7 @@ namespace DynamicIslandMedia
 
             _fullscreenDetector = new FullscreenDetectionService(() => _hwnd);
             _fullscreenDetector.FullscreenChanged += FullscreenDetector_FullscreenChanged;
+            _taskbarGuard = new TaskbarOverlayGuardService(() => _hwnd, Dispatcher);
 
             Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
@@ -100,22 +121,50 @@ namespace DynamicIslandMedia
                 handled = true;
                 return new IntPtr(MA_NOACTIVATE);
             }
+
+            if (msg == WM_WINDOWPOSCHANGED && lParam != IntPtr.Zero &&
+                _viewModel.AllowTaskbarOverlay && !_taskbarGuard.IsAssertingTopmost)
+            {
+                var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
+                if ((pos.flags & SWP_NOZORDER) == 0)
+                {
+                    _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: false);
+                }
+            }
+            else if (WM_TASKBARCREATED != 0 && (uint)msg == WM_TASKBARCREATED && _viewModel.AllowTaskbarOverlay)
+            {
+                if (!_viewModel.IsPinned && !_hasCustomPosition)
+                {
+                    RepositionWindow();
+                }
+                _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
+            }
+
             return IntPtr.Zero;
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
+            if (LiquidGlowOuterPath != null && LiquidGlowBloomPath != null)
+            {
+                LiquidGlowOuterPath.Stroke = LiquidGlowBloomPath.Stroke;
+            }
+
             _animController = new IslandAnimationController(new IslandAnimationTargets
             {
                 Window = this,
                 IslandBorder = IslandBorder,
+                BottomHoverBuffer = BottomHoverBuffer,
                 IslandContentClip = IslandContentClip,
                 CompactContentGrid = CompactContentGrid,
                 ExpandedContentGrid = ExpandedContentGrid,
                 CompactScale = CompactScale,
+                CompactCenterTranslate = CompactCenterTranslate,
                 ExpandedScale = ExpandedScale,
                 ExpandedTranslate = ExpandedTranslate,
+                ExpandedCenterTranslate = ExpandedCenterTranslate,
                 CompactAmbientBackground = CompactAmbientBackground,
+                CompactAmbientSheen = CompactAmbientSheen,
                 ExpandedBackground = ExpandedBackground,
                 ExpandedBackgroundOffset = ExpandedBackgroundOffset,
                 AlbumArtBorder = AlbumArtBorder,
@@ -128,17 +177,30 @@ namespace DynamicIslandMedia
                 SeekFillStop1 = SeekFillStop1,
                 SeekFillStop2 = SeekFillStop2,
                 SeekFillStop3 = SeekFillStop3,
+                SeekFillStop4 = SeekFillStop4,
+                SeekFillStop5 = SeekFillStop5,
+                SeekFillStop6 = SeekFillStop6,
+                SeekFillStop7 = SeekFillStop7,
                 SeekBackStop1 = SeekBackStop1,
                 SeekBackStop2 = SeekBackStop2,
                 SeekBackStop3 = SeekBackStop3,
+                SeekBackStop4 = SeekBackStop4,
+                SeekBackStop5 = SeekBackStop5,
                 SeekHaloStop1 = SeekHaloStop1,
                 SeekHaloStop2 = SeekHaloStop2,
                 SeekHaloStop3 = SeekHaloStop3,
+                SeekHaloStop4 = SeekHaloStop4,
+                SeekHaloStop5 = SeekHaloStop5,
                 SeekRimStop1 = SeekRimStop1,
                 SeekRimStop2 = SeekRimStop2,
                 SeekRimStop3 = SeekRimStop3,
+                SeekRimStop4 = SeekRimStop4,
+                SeekRimStop5 = SeekRimStop5,
                 FlatSeekFillStop1 = FlatSeekFillStop1,
                 FlatSeekFillStop2 = FlatSeekFillStop2,
+                FlatSeekFillStop3 = FlatSeekFillStop3,
+                FlatSeekFillStop4 = FlatSeekFillStop4,
+                FlatSeekFillStop5 = FlatSeekFillStop5,
                 FlatGlowStop1 = FlatGlowStop1,
                 FlatGlowStop2 = FlatGlowStop2,
                 FlatRimStop1 = FlatRimStop1,
@@ -191,9 +253,11 @@ namespace DynamicIslandMedia
             }
 
             SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
+            SystemEvents.SessionSwitch += SystemEvents_SessionSwitch;
             _viewModel.IsCursorInsideIsland = IsCursorInsideIsland;
             _fullscreenDetector.Start();
             _fullscreenDetector.SetEnabled(_viewModel.IsMasterEnabled);
+            SyncTaskbarOverlayGuard();
 
             _animController.ApplyPerformanceMode(_viewModel.EffectivePerformanceMode);
             _animController.SetSeekInteractionState(false, _viewModel.IsLiveStream);
@@ -231,6 +295,7 @@ namespace DynamicIslandMedia
         private void MainWindow_Closed(object? sender, EventArgs e)
         {
             SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
+            SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
             _fullscreenDetector.FullscreenChanged -= FullscreenDetector_FullscreenChanged;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _viewModel.RequestResetPosition -= OnRequestResetPosition;
@@ -240,7 +305,25 @@ namespace DynamicIslandMedia
             _hwndSource = null;
 
             _animController?.StopAll();
+            _taskbarGuard.Dispose();
             _fullscreenDetector.Dispose();
+        }
+
+        private void SyncTaskbarOverlayGuard()
+        {
+            bool active = _viewModel.AllowTaskbarOverlay &&
+                          _viewModel.IsMasterEnabled &&
+                          _viewModel.IsVisible &&
+                          !_isHiddenByFullscreen;
+            _taskbarGuard.SetActive(active);
+        }
+
+        private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock && _viewModel.AllowTaskbarOverlay)
+            {
+                Dispatcher.BeginInvoke(() => _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true));
+            }
         }
 
         private void OnRequestResetPosition()
@@ -252,7 +335,7 @@ namespace DynamicIslandMedia
         {
             _hasCustomPosition = false;
             bool expandDown = WindowPositioningHelper.RepositionToDefault(
-                this, _viewModel.IslandPosition, _viewModel.EdgeDistance);
+                this, _viewModel.IslandPosition, _viewModel.EdgeDistance, _viewModel.AllowTaskbarOverlay);
             ApplyExpandDirection(expandDown);
         }
 
@@ -353,8 +436,14 @@ namespace DynamicIslandMedia
                 else
                 {
                     var (w, h) = GetCurrentCardDimensions();
-                    bool expandDown = WindowPositioningHelper.AutoDetectAndClamp(this, _isExpandingDownwards, w, h);
+                    bool expandDown = WindowPositioningHelper.AutoDetectAndClamp(
+                        this, _isExpandingDownwards, w, h, _viewModel.AllowTaskbarOverlay);
                     ApplyExpandDirection(expandDown);
+                }
+
+                if (_viewModel.AllowTaskbarOverlay)
+                {
+                    _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
                 }
             });
         }
@@ -365,6 +454,7 @@ namespace DynamicIslandMedia
             {
                 _isHiddenByFullscreen = isFullscreen;
                 _viewModel.SetHiddenByFullscreen(isFullscreen);
+                SyncTaskbarOverlayGuard();
                 _animController?.AnimateVisibility(_viewModel.IsVisible, _isHiddenByFullscreen);
                 _animController?.SyncActiveAnimations(
                     _viewModel.IsVisible,
@@ -385,6 +475,10 @@ namespace DynamicIslandMedia
                         {
                             HideSeekHoverVisuals();
                         }
+                        else
+                        {
+                            UpdateProgressFill();
+                        }
                         _animController?.AnimateIslandState(
                             _viewModel.IsExpanded,
                             _viewModel.HasMedia,
@@ -396,7 +490,6 @@ namespace DynamicIslandMedia
                             _isHiddenByFullscreen,
                             _viewModel.IsExpanded,
                             _viewModel.IsPlaying);
-                        UpdateProgressFill();
                         break;
 
                     case nameof(MainViewModel.IsPlaying):
@@ -408,6 +501,7 @@ namespace DynamicIslandMedia
                         break;
 
                     case nameof(MainViewModel.IsVisible):
+                        SyncTaskbarOverlayGuard();
                         _animController?.AnimateVisibility(_viewModel.IsVisible, _isHiddenByFullscreen);
                         _animController?.SyncActiveAnimations(
                             _viewModel.IsVisible,
@@ -446,9 +540,34 @@ namespace DynamicIslandMedia
 
                     case nameof(MainViewModel.IsMasterEnabled):
                         _fullscreenDetector.SetEnabled(_viewModel.IsMasterEnabled);
+                        SyncTaskbarOverlayGuard();
                         if (_viewModel.IsMasterEnabled && !_viewModel.IsPinned && _hasCustomPosition)
                         {
                             RepositionWindow();
+                        }
+                        break;
+
+                    case nameof(MainViewModel.AllowTaskbarOverlay):
+                        SyncTaskbarOverlayGuard();
+                        if (_viewModel.IsPinned)
+                        {
+                            var (w, h) = GetCurrentCardDimensions();
+                            bool expandDown = WindowPositioningHelper.AutoDetectAndClamp(
+                                this, _isExpandingDownwards, w, h, _viewModel.AllowTaskbarOverlay);
+                            ApplyExpandDirection(expandDown);
+
+                            _settings.PinnedLeft = Left;
+                            _settings.PinnedTop = Top;
+                            _settings.PinnedExpandDirection = expandDown ? AppSettings.PositionTop : AppSettings.PositionBottom;
+                            _settings.Save();
+                        }
+                        else
+                        {
+                            RepositionWindow();
+                        }
+                        if (_viewModel.AllowTaskbarOverlay)
+                        {
+                            _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
                         }
                         break;
 
@@ -496,6 +615,13 @@ namespace DynamicIslandMedia
 
         private void ProgressTrackBorder_SizeChanged(object sender, SizeChangedEventArgs e)
         {
+            double w = ProgressTrackBorder.ActualWidth;
+            if (w > 0.0)
+            {
+                if (SquigglyPlayedCanvas != null) SquigglyPlayedCanvas.Width = w;
+                if (LiquidWaveHost != null) LiquidWaveHost.Width = w;
+                if (LiquidBodyClipHost != null) LiquidBodyClipHost.Width = w;
+            }
             EnsureSquigglyWaveGeometry();
             UpdateProgressFill();
         }
@@ -515,12 +641,15 @@ namespace DynamicIslandMedia
 
             _lastSquigglyTrackWidth = trackWidth;
 
+            if (SquigglyPlayedCanvas != null) SquigglyPlayedCanvas.Width = trackWidth;
+            if (LiquidWaveHost != null) LiquidWaveHost.Width = trackWidth;
+            if (LiquidBodyClipHost != null) LiquidBodyClipHost.Width = trackWidth;
+
             const double baselineY = 12.5;
             const double stepX = 1.5;
             const double frontPeriod = IslandAnimationController.SquigglyWavelength;
             const double backPeriod = IslandAnimationController.BackWaveWavelength;
             double frontTotalWidth = trackWidth + frontPeriod + 8.0;
-            double backTotalWidth = trackWidth + backPeriod + 8.0;
 
             static double EvalFrontTopY(double x)
             {
@@ -570,6 +699,10 @@ namespace DynamicIslandMedia
                 }
             }
             frontTopEdge.Freeze();
+            if (LiquidGlowOuterPath != null)
+            {
+                LiquidGlowOuterPath.Data = frontTopEdge;
+            }
             if (LiquidGlowBloomPath != null)
             {
                 LiquidGlowBloomPath.Data = frontTopEdge;
@@ -579,19 +712,21 @@ namespace DynamicIslandMedia
                 LiquidRimPath.Data = frontTopEdge;
             }
 
-            // 3) Secondary slower aurora layer (flat bottom, subtle translucent crest peeking behind)
+            // 3) Secondary counter-drifting aurora layer (moves RIGHT, so pre-populate [-backPeriod .. trackWidth + 8])
             if (LiquidWaveBackPath != null)
             {
+                double backStart = -backPeriod;
+                double backEnd = trackWidth + 8.0;
                 var backBody = new StreamGeometry();
                 using (StreamGeometryContext ctx = backBody.Open())
                 {
-                    ctx.BeginFigure(new Point(0.0, baselineY), isFilled: true, isClosed: true);
-                    ctx.LineTo(new Point(0.0, EvalBackTopY(0.0)), isStroked: false, isSmoothJoin: false);
-                    for (double x = stepX; x <= backTotalWidth; x += stepX)
+                    ctx.BeginFigure(new Point(backStart, baselineY), isFilled: true, isClosed: true);
+                    ctx.LineTo(new Point(backStart, EvalBackTopY(backStart)), isStroked: false, isSmoothJoin: false);
+                    for (double x = backStart + stepX; x <= backEnd; x += stepX)
                     {
                         ctx.LineTo(new Point(x, EvalBackTopY(x)), isStroked: false, isSmoothJoin: true);
                     }
-                    ctx.LineTo(new Point(backTotalWidth, baselineY), isStroked: false, isSmoothJoin: false);
+                    ctx.LineTo(new Point(backEnd, baselineY), isStroked: false, isSmoothJoin: false);
                 }
                 backBody.Freeze();
                 LiquidWaveBackPath.Data = backBody;
@@ -609,7 +744,7 @@ namespace DynamicIslandMedia
 
             double trackWidth = ProgressTrackBorder.ActualWidth;
             double fillWidth = Math.Clamp(trackWidth * _viewModel.ProgressRatio, 0.0, trackWidth);
-            double playedGap = _viewModel.IsLiveStream ? 0.0 : 3.2;
+            double playedGap = _viewModel.IsLiveStream ? 0.0 : 2.6;
             double unplayedGap = _viewModel.IsLiveStream ? 0.0 : 4.5;
             double playedVisualWidth = _viewModel.IsLiveStream
                 ? fillWidth
@@ -630,10 +765,51 @@ namespace DynamicIslandMedia
 
             if (SquigglyPlayedClip != null)
             {
-                double corner = Math.Min(1.5, playedVisualWidth * 0.5);
-                SquigglyPlayedClip.RadiusX = corner;
-                SquigglyPlayedClip.RadiusY = corner;
                 SquigglyPlayedClip.Rect = new Rect(0.0, 0.0, playedVisualWidth, 18.0);
+            }
+
+            if (LiquidBodyRoundedClip != null)
+            {
+                double corner = Math.Min(2.6, playedVisualWidth * 0.5);
+                LiquidBodyRoundedClip.RadiusX = corner;
+                LiquidBodyRoundedClip.RadiusY = corner;
+                LiquidBodyRoundedClip.Rect = new Rect(0.0, 0.0, playedVisualWidth, 12.5);
+            }
+
+            if (SeekEdgeFeatherBrush != null)
+            {
+                double w = Math.Max(1.0, playedVisualWidth);
+                SeekEdgeFeatherBrush.EndPoint = new Point(w, 0.0);
+
+                if (playedVisualWidth <= 0.5)
+                {
+                    if (SeekFeatherStop1 != null) SeekFeatherStop1.Offset = 0.25;
+                    if (SeekFeatherStop2 != null) SeekFeatherStop2.Offset = 0.50;
+                    if (SeekFeatherStop3 != null) SeekFeatherStop3.Offset = 0.75;
+                    if (SeekFeatherStop4 != null) SeekFeatherStop4.Offset = 0.90;
+                }
+                else
+                {
+                    double leftFade = Math.Min(15.0, w * 0.35);
+                    double rightFade = _viewModel.IsLiveStream ? 0.0 : Math.Min(4.5, w * 0.15);
+
+                    double o1 = Math.Clamp((leftFade * 0.38) / w, 0.0, 1.0);
+                    double o2 = Math.Clamp(leftFade / w, o1, 1.0);
+                    double o3 = Math.Clamp((w - rightFade) / w, o2, 1.0);
+                    double o4 = Math.Clamp((w - (rightFade * 0.32)) / w, o3, 1.0);
+
+                    if (SeekFeatherStop1 != null) SeekFeatherStop1.Offset = o1;
+                    if (SeekFeatherStop2 != null) SeekFeatherStop2.Offset = o2;
+                    if (SeekFeatherStop3 != null) SeekFeatherStop3.Offset = o3;
+                    if (SeekFeatherStop4 != null) SeekFeatherStop4.Offset = o4;
+                }
+
+                if (SeekFeatherStop5 != null)
+                {
+                    SeekFeatherStop5.Color = _viewModel.IsLiveStream
+                        ? Colors.White
+                        : Colors.Transparent;
+                }
             }
 
             if (ProgressUnplayedTrack != null)
@@ -740,7 +916,8 @@ namespace DynamicIslandMedia
             _hasCustomPosition = true;
 
             var (cardW, cardH) = GetCurrentCardDimensions();
-            bool expandDown = WindowPositioningHelper.AutoDetectAndClamp(this, _isExpandingDownwards, cardW, cardH);
+            bool expandDown = WindowPositioningHelper.AutoDetectAndClamp(
+                this, _isExpandingDownwards, cardW, cardH, _viewModel.AllowTaskbarOverlay);
             ApplyExpandDirection(expandDown);
 
             ResumeHoverAfterCapture();

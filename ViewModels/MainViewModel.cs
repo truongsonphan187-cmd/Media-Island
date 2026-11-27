@@ -268,10 +268,35 @@ namespace DynamicIslandMedia.ViewModels
             }
         }
 
-        public string DistanceLabelText =>
-            IsTopPosition
-                ? "Distance from Top Screen Edge:"
-                : "Distance from Bottom Screen Edge:";
+        public string DistanceLabelText
+        {
+            get
+            {
+                if (IsTopPosition)
+                {
+                    return "Distance from Top Screen Edge:";
+                }
+
+                return AllowTaskbarOverlay
+                    ? "Distance from Bottom Screen Edge:"
+                    : "Distance above Taskbar:";
+            }
+        }
+
+        public bool AllowTaskbarOverlay
+        {
+            get => _settings.AllowTaskbarOverlay;
+            set
+            {
+                if (_settings.AllowTaskbarOverlay != value)
+                {
+                    _settings.AllowTaskbarOverlay = value;
+                    _settings.Save();
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(DistanceLabelText));
+                }
+            }
+        }
 
         public double EdgeDistance
         {
@@ -666,6 +691,7 @@ namespace DynamicIslandMedia.ViewModels
 
             IslandPosition = AppSettings.PositionBottom;
             EdgeDistance = AppSettings.DefaultEdgeDistance;
+            AllowTaskbarOverlay = false;
             _settingsSaveTimer.Stop();
             _hasPendingSettingsSave = false;
 

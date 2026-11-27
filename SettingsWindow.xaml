@@ -480,6 +480,18 @@
                                 IsSnapToTickEnabled="True"
                                 Value="{Binding EdgeDistance, Mode=TwoWay}"
                                 Style="{StaticResource FluentSliderStyle}"/>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
+
+                        <CheckBox Content="Allow overlay over Taskbar (Screen edge)"
+                                  IsChecked="{Binding AllowTaskbarOverlay, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+
+                        <TextBlock Text="Measures distance from the true monitor edge so the island can float directly over the Windows Taskbar."
+                                   Foreground="#9CA3AF"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Margin="2,6,2,0"/>
                     </StackPanel>
                 </Border>
 

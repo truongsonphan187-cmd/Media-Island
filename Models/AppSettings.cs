@@ -15,6 +15,7 @@ namespace DynamicIslandMedia.Models
 
         public string IslandPosition { get; set; } = PositionBottom;
         public double EdgeDistance { get; set; } = DefaultEdgeDistance;
+        public bool AllowTaskbarOverlay { get; set; } = false;
 
         // Backward compatibility: alias BottomMargin to EdgeDistance for existing saved settings
         [JsonPropertyName("BottomMargin")]

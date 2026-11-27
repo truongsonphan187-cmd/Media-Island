@@ -13,8 +13,8 @@ namespace DynamicIslandMedia.Helpers
         public const double WindowWidth = 500.0;
         public const double WindowHeight = 300.0;
         public const double CompactHeight = 32.0;
-        public const double CompactMediaWidth = 246.0;
-        public const double CompactIdleWidth = 184.0;
+        public const double CompactMediaWidth = 202.0;
+        public const double CompactIdleWidth = 168.0;
         public const double ExpandedWidth = 396.0;
         public const double ExpandedHeight = 160.0;
         public const double CardEdgeMargin = 40.0;
@@ -34,6 +34,9 @@ namespace DynamicIslandMedia.Helpers
         }
 
         public static Rect GetMonitorWorkAreaInDips(Window window)
+            => GetMonitorBoundsInDips(window, useFullMonitorBounds: false);
+
+        public static Rect GetMonitorBoundsInDips(Window window, bool useFullMonitorBounds)
         {
             try
             {
@@ -48,21 +51,23 @@ namespace DynamicIslandMedia.Helpers
                     if (GetMonitorInfo(hMonitor, ref monitorInfo))
                     {
                         var (dpiX, dpiY) = GetWindowDpiScale(window);
-                        RECT work = monitorInfo.rcWork;
-                        double left = work.Left / dpiX;
-                        double top = work.Top / dpiY;
-                        double width = Math.Max(1.0, (work.Right - work.Left) / dpiX);
-                        double height = Math.Max(1.0, (work.Bottom - work.Top) / dpiY);
+                        RECT bounds = useFullMonitorBounds ? monitorInfo.rcMonitor : monitorInfo.rcWork;
+                        double left = bounds.Left / dpiX;
+                        double top = bounds.Top / dpiY;
+                        double width = Math.Max(1.0, (bounds.Right - bounds.Left) / dpiX);
+                        double height = Math.Max(1.0, (bounds.Bottom - bounds.Top) / dpiY);
                         return new Rect(left, top, width, height);
                     }
                 }
             }
             catch
             {
-                // Fall back to primary work area
+                // Fall back to primary screen / work area
             }
 
-            return SystemParameters.WorkArea;
+            return useFullMonitorBounds
+                ? new Rect(0.0, 0.0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
+                : SystemParameters.WorkArea;
         }
 
         public static Point GetCursorPositionInDips(Window window)
@@ -76,18 +81,22 @@ namespace DynamicIslandMedia.Helpers
             return new Point(0.0, 0.0);
         }
 
-        public static bool RepositionToDefault(Window window, string islandPosition, double edgeDistance)
+        public static bool RepositionToDefault(
+            Window window,
+            string islandPosition,
+            double edgeDistance,
+            bool allowTaskbarOverlay = false)
         {
             bool isTop = string.Equals(islandPosition, AppSettings.PositionTop, StringComparison.OrdinalIgnoreCase);
-            Rect workArea = GetMonitorWorkAreaInDips(window);
+            Rect bounds = GetMonitorBoundsInDips(window, allowTaskbarOverlay);
 
             double winWidth = ResolveWindowWidth(window);
             double winHeight = ResolveWindowHeight(window);
 
-            window.Left = workArea.Left + (workArea.Width - winWidth) / 2.0;
+            window.Left = bounds.Left + (bounds.Width - winWidth) / 2.0;
             window.Top = isTop
-                ? workArea.Top + edgeDistance - IslandEdgeOffset
-                : workArea.Bottom - edgeDistance - (winHeight - IslandEdgeOffset);
+                ? bounds.Top + edgeDistance - IslandEdgeOffset
+                : bounds.Bottom - edgeDistance - (winHeight - IslandEdgeOffset);
 
             return isTop;
         }
@@ -117,20 +126,21 @@ namespace DynamicIslandMedia.Helpers
                 {
                     window.Left = left;
                     window.Top = top;
-                    return AutoDetectAndClamp(window, expandDownwards, CompactMediaWidth, CompactHeight);
+                    return AutoDetectAndClamp(window, expandDownwards, CompactMediaWidth, CompactHeight, settings.AllowTaskbarOverlay);
                 }
             }
 
-            return RepositionToDefault(window, fallbackPosition, fallbackEdgeDistance);
+            return RepositionToDefault(window, fallbackPosition, fallbackEdgeDistance, settings.AllowTaskbarOverlay);
         }
 
         public static bool AutoDetectAndClamp(
             Window window,
             bool currentExpandDownwards,
             double cardWidth,
-            double cardHeight)
+            double cardHeight,
+            bool allowTaskbarOverlay = false)
         {
-            Rect wa = GetMonitorWorkAreaInDips(window);
+            Rect bounds = GetMonitorBoundsInDips(window, allowTaskbarOverlay);
             double winWidth = ResolveWindowWidth(window);
             double winHeight = ResolveWindowHeight(window);
 
@@ -148,8 +158,8 @@ namespace DynamicIslandMedia.Helpers
                 cardScreenTop = cardScreenBottom - cardHeight;
             }
 
-            double spaceBelow = wa.Bottom - cardScreenTop;
-            double spaceAbove = cardScreenBottom - wa.Top;
+            double spaceBelow = bounds.Bottom - cardScreenTop;
+            double spaceAbove = cardScreenBottom - bounds.Top;
             double requiredSpace = ExpandedHeight + ExpandDirectionBuffer;
 
             bool hasSpaceBelow = spaceBelow >= requiredSpace;
@@ -166,7 +176,7 @@ namespace DynamicIslandMedia.Helpers
             }
             else if (hasSpaceBelow && hasSpaceAbove)
             {
-                double screenCenterY = wa.Top + (wa.Height / 2.0);
+                double screenCenterY = bounds.Top + (bounds.Height / 2.0);
                 double cardCenterY = (cardScreenTop + cardScreenBottom) / 2.0;
                 shouldExpandDownwards = cardCenterY < screenCenterY;
             }
@@ -182,7 +192,7 @@ namespace DynamicIslandMedia.Helpers
                     : cardScreenBottom - (winHeight - IslandEdgeOffset);
             }
 
-            ClampWindowToWorkArea(window, wa, shouldExpandDownwards, winWidth, winHeight, cardWidth);
+            ClampWindowToWorkArea(window, bounds, shouldExpandDownwards, winWidth, winHeight, cardWidth, allowTaskbarOverlay);
             return shouldExpandDownwards;
         }
 
@@ -192,7 +202,8 @@ namespace DynamicIslandMedia.Helpers
             bool expandDownwards,
             double winWidth,
             double winHeight,
-            double cardWidth)
+            double cardWidth,
+            bool allowTaskbarOverlay)
         {
             double cardLeftOffset = (winWidth - cardWidth) / 2.0;
             double cardScreenLeft = window.Left + cardLeftOffset;
@@ -207,18 +218,20 @@ namespace DynamicIslandMedia.Helpers
                 window.Left = wa.Right - ScreenClampMargin - cardLeftOffset - cardWidth;
             }
 
+            double verticalMargin = allowTaskbarOverlay ? 0.0 : ScreenClampMargin;
+
             if (expandDownwards)
             {
                 double cardTop = window.Top + IslandEdgeOffset;
                 double expandedBottom = cardTop + ExpandedHeight;
 
-                if (cardTop < wa.Top + ScreenClampMargin)
+                if (cardTop < wa.Top + verticalMargin)
                 {
-                    window.Top = wa.Top + ScreenClampMargin - IslandEdgeOffset;
+                    window.Top = wa.Top + verticalMargin - IslandEdgeOffset;
                 }
-                else if (expandedBottom > wa.Bottom - ScreenClampMargin)
+                else if (expandedBottom > wa.Bottom - verticalMargin)
                 {
-                    window.Top = wa.Bottom - ScreenClampMargin - ExpandedHeight - IslandEdgeOffset;
+                    window.Top = wa.Bottom - verticalMargin - ExpandedHeight - IslandEdgeOffset;
                 }
             }
             else
@@ -227,13 +240,13 @@ namespace DynamicIslandMedia.Helpers
                 double cardBottom = window.Top + bottomAnchorOffset;
                 double expandedTop = cardBottom - ExpandedHeight;
 
-                if (expandedTop < wa.Top + ScreenClampMargin)
+                if (expandedTop < wa.Top + verticalMargin)
                 {
-                    window.Top = wa.Top + ScreenClampMargin + ExpandedHeight - bottomAnchorOffset;
+                    window.Top = wa.Top + verticalMargin + ExpandedHeight - bottomAnchorOffset;
                 }
-                else if (cardBottom > wa.Bottom - ScreenClampMargin)
+                else if (cardBottom > wa.Bottom - verticalMargin)
                 {
-                    window.Top = wa.Bottom - ScreenClampMargin - bottomAnchorOffset;
+                    window.Top = wa.Bottom - verticalMargin - bottomAnchorOffset;
                 }
             }
         }
