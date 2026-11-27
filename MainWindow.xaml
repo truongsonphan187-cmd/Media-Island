@@ -102,12 +102,184 @@
 				</Setter>
 			</Style>
 
-			<Style TargetType="{x:Type Button}" x:Key="PlayPauseButtonStyle">
-				<Setter Property="Background" Value="#FFFFFF" />
-				<Setter Property="Foreground" Value="#0B0B10" />
+			<Style TargetType="{x:Type Button}" x:Key="PrevControlButtonStyle">
+				<Setter Property="Background" Value="#00FFFFFF" />
+				<Setter Property="Foreground" Value="#DCDCE6" />
 				<Setter Property="BorderThickness" Value="0" />
-				<Setter Property="Width" Value="36" />
-				<Setter Property="Height" Value="36" />
+				<Setter Property="Width" Value="32" />
+				<Setter Property="Height" Value="32" />
+				<Setter Property="Focusable" Value="False" />
+				<Setter Property="FrameworkElement.Cursor" Value="Hand" />
+				<Setter Property="Template">
+					<Setter.Value>
+						<ControlTemplate TargetType="{x:Type Button}">
+							<Grid RenderTransformOrigin="0.5,0.5">
+								<Grid.RenderTransform>
+									<ScaleTransform x:Name="PressScale" ScaleX="1.0" ScaleY="1.0" />
+								</Grid.RenderTransform>
+								<Border Name="border" Background="{TemplateBinding Background}" CornerRadius="16" RenderTransformOrigin="0.5,0.5">
+									<Border.RenderTransform>
+										<ScaleTransform x:Name="HoverScale" ScaleX="1.0" ScaleY="1.0" />
+									</Border.RenderTransform>
+									<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+										<ContentPresenter.RenderTransform>
+											<TranslateTransform x:Name="NudgeTranslate" X="0" Y="0" />
+										</ContentPresenter.RenderTransform>
+									</ContentPresenter>
+								</Border>
+							</Grid>
+							<ControlTemplate.Triggers>
+								<Trigger Property="UIElement.IsMouseOver" Value="True">
+									<Setter TargetName="border" Property="Background" Value="#24FFFFFF" />
+									<Setter Property="Foreground" Value="#FFFFFF" />
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+								<Trigger Property="IsPressed" Value="True">
+									<Setter TargetName="border" Property="Background" Value="#16FFFFFF" />
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.90" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.90" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="NudgeTranslate" Storyboard.TargetProperty="X" To="-2.8" Duration="0:0:0.07">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14" />
+												<DoubleAnimation Storyboard.TargetName="NudgeTranslate" Storyboard.TargetProperty="X" To="0.0" Duration="0:0:0.16">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+							</ControlTemplate.Triggers>
+						</ControlTemplate>
+					</Setter.Value>
+				</Setter>
+			</Style>
+
+			<Style TargetType="{x:Type Button}" x:Key="NextControlButtonStyle">
+				<Setter Property="Background" Value="#00FFFFFF" />
+				<Setter Property="Foreground" Value="#DCDCE6" />
+				<Setter Property="BorderThickness" Value="0" />
+				<Setter Property="Width" Value="32" />
+				<Setter Property="Height" Value="32" />
+				<Setter Property="Focusable" Value="False" />
+				<Setter Property="FrameworkElement.Cursor" Value="Hand" />
+				<Setter Property="Template">
+					<Setter.Value>
+						<ControlTemplate TargetType="{x:Type Button}">
+							<Grid RenderTransformOrigin="0.5,0.5">
+								<Grid.RenderTransform>
+									<ScaleTransform x:Name="PressScale" ScaleX="1.0" ScaleY="1.0" />
+								</Grid.RenderTransform>
+								<Border Name="border" Background="{TemplateBinding Background}" CornerRadius="16" RenderTransformOrigin="0.5,0.5">
+									<Border.RenderTransform>
+										<ScaleTransform x:Name="HoverScale" ScaleX="1.0" ScaleY="1.0" />
+									</Border.RenderTransform>
+									<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+										<ContentPresenter.RenderTransform>
+											<TranslateTransform x:Name="NudgeTranslate" X="0" Y="0" />
+										</ContentPresenter.RenderTransform>
+									</ContentPresenter>
+								</Border>
+							</Grid>
+							<ControlTemplate.Triggers>
+								<Trigger Property="UIElement.IsMouseOver" Value="True">
+									<Setter TargetName="border" Property="Background" Value="#24FFFFFF" />
+									<Setter Property="Foreground" Value="#FFFFFF" />
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+								<Trigger Property="IsPressed" Value="True">
+									<Setter TargetName="border" Property="Background" Value="#16FFFFFF" />
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.90" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.90" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="NudgeTranslate" Storyboard.TargetProperty="X" To="2.8" Duration="0:0:0.07">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14" />
+												<DoubleAnimation Storyboard.TargetName="NudgeTranslate" Storyboard.TargetProperty="X" To="0.0" Duration="0:0:0.16">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+							</ControlTemplate.Triggers>
+						</ControlTemplate>
+					</Setter.Value>
+				</Setter>
+			</Style>
+
+			<Style TargetType="{x:Type Button}" x:Key="PlayPauseButtonStyle">
+				<Setter Property="Background" Value="#F6F6FB" />
+				<Setter Property="Foreground" Value="#0B0B10" />
+				<Setter Property="BorderThickness" Value="1.5" />
+				<Setter Property="Width" Value="34" />
+				<Setter Property="Height" Value="34" />
 				<Setter Property="Focusable" Value="False" />
 				<Setter Property="FrameworkElement.Cursor" Value="Hand" />
 				<Setter Property="VerticalAlignment" Value="Center" />
@@ -118,28 +290,87 @@
 								<Grid.RenderTransform>
 									<ScaleTransform x:Name="PressScale" ScaleX="1.0" ScaleY="1.0" />
 								</Grid.RenderTransform>
-								<Border Name="border" Background="{TemplateBinding Background}" BorderBrush="#22000000" BorderThickness="1" CornerRadius="18" RenderTransformOrigin="0.5,0.5">
-									<Border.RenderTransform>
+								<Grid RenderTransformOrigin="0.5,0.5">
+									<Grid.RenderTransform>
 										<ScaleTransform x:Name="HoverScale" ScaleX="1.0" ScaleY="1.0" />
-									</Border.RenderTransform>
+									</Grid.RenderTransform>
+									<!-- Outer luminous album-tinted rim -->
+									<Rectangle
+										x:Name="GlowRing"
+										Margin="-1.5"
+										RadiusX="18.5"
+										RadiusY="18.5"
+										Fill="Transparent"
+										Stroke="{TemplateBinding BorderBrush}"
+										StrokeThickness="1.6"
+										Opacity="0.34"
+										IsHitTestVisible="False" />
+									<!-- Morphing pearl-white pill/squircle body -->
+									<Rectangle
+										x:Name="PillShape"
+										RadiusX="17"
+										RadiusY="17"
+										Fill="{TemplateBinding Background}"
+										Stroke="#20000000"
+										StrokeThickness="0.75" />
 									<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-								</Border>
+								</Grid>
 							</Grid>
 							<ControlTemplate.Triggers>
+								<DataTrigger Binding="{Binding IsPlaying}" Value="True">
+									<DataTrigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PillShape" Storyboard.TargetProperty="RadiusX" To="10" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="PillShape" Storyboard.TargetProperty="RadiusY" To="10" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="RadiusX" To="11.5" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="RadiusY" To="11.5" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="Opacity" To="0.92" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</DataTrigger.EnterActions>
+									<DataTrigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PillShape" Storyboard.TargetProperty="RadiusX" To="17" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="PillShape" Storyboard.TargetProperty="RadiusY" To="17" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="RadiusX" To="18.5" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="RadiusY" To="18.5" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="GlowRing" Storyboard.TargetProperty="Opacity" To="0.34" Duration="0:0:0.24">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</DataTrigger.ExitActions>
+								</DataTrigger>
 								<Trigger Property="UIElement.IsMouseOver" Value="True">
-									<Setter TargetName="border" Property="Background" Value="#F2F2F7" />
+									<Setter TargetName="PillShape" Property="Fill" Value="#FFFFFF" />
 									<Trigger.EnterActions>
 										<BeginStoryboard>
 											<Storyboard Timeline.DesiredFrameRate="120">
-												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.08" Duration="0:0:0.12">
-													<DoubleAnimation.EasingFunction>
-														<CubicEase EasingMode="EaseOut" />
-													</DoubleAnimation.EasingFunction>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
 												</DoubleAnimation>
-												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.08" Duration="0:0:0.12">
-													<DoubleAnimation.EasingFunction>
-														<CubicEase EasingMode="EaseOut" />
-													</DoubleAnimation.EasingFunction>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.07" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
 												</DoubleAnimation>
 											</Storyboard>
 										</BeginStoryboard>
@@ -148,21 +379,17 @@
 										<BeginStoryboard>
 											<Storyboard Timeline.DesiredFrameRate="120">
 												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
-													<DoubleAnimation.EasingFunction>
-														<CubicEase EasingMode="EaseOut" />
-													</DoubleAnimation.EasingFunction>
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
 												</DoubleAnimation>
 												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
-													<DoubleAnimation.EasingFunction>
-														<CubicEase EasingMode="EaseOut" />
-													</DoubleAnimation.EasingFunction>
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
 												</DoubleAnimation>
 											</Storyboard>
 										</BeginStoryboard>
 									</Trigger.ExitActions>
 								</Trigger>
 								<Trigger Property="IsPressed" Value="True">
-									<Setter TargetName="border" Property="Background" Value="#DCDCE4" />
+									<Setter TargetName="PillShape" Property="Fill" Value="#E2E2EC" />
 									<Trigger.EnterActions>
 										<BeginStoryboard>
 											<Storyboard Timeline.DesiredFrameRate="120">
@@ -174,8 +401,8 @@
 									<Trigger.ExitActions>
 										<BeginStoryboard>
 											<Storyboard Timeline.DesiredFrameRate="120">
-												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.11" />
-												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.11" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.12" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.12" />
 											</Storyboard>
 										</BeginStoryboard>
 									</Trigger.ExitActions>
@@ -670,8 +897,8 @@
 										Text="{Binding ArtistName}" />
 								</StackPanel>
 
-								<!-- Interactive 16px-hit-area Seek Bar + Luminous Thumb + Timestamp Pill -->
-								<Grid Grid.Row="1" Margin="0,1,0,3">
+								<!-- Organic Flat-Bottom Liquid Aurora Seek Bar + Luminous Halo + Pill Thumb -->
+								<Grid Grid.Row="1" Margin="0,1,0,2">
 									<Grid.RowDefinitions>
 										<RowDefinition Height="Auto" />
 										<RowDefinition Height="Auto" />
@@ -680,7 +907,7 @@
 									<Grid
 										Name="SeekBarHitArea"
 										Grid.Row="0"
-										Height="16"
+										Height="18"
 										Background="#00000000"
 										MouseEnter="SeekBarHitArea_MouseEnter"
 										MouseLeave="SeekBarHitArea_MouseLeave"
@@ -711,7 +938,7 @@
 											IsHitTestVisible="False"
 											HorizontalAlignment="Left"
 											VerticalAlignment="Top"
-											Margin="0,-24,0,0"
+											Margin="0,-23,0,0"
 											Panel.ZIndex="10">
 											<Border.RenderTransform>
 												<TranslateTransform x:Name="SeekTooltipTranslate" X="0" Y="0" />
@@ -724,99 +951,283 @@
 												Text="00:00" />
 										</Border>
 
-										<Border
+										<Grid
 											Name="ProgressTrackBorder"
+											Height="18"
 											VerticalAlignment="Center"
-											Background="#28FFFFFF"
+											Background="Transparent"
 											SizeChanged="ProgressTrackBorder_SizeChanged">
-											<Border.Style>
-												<Style TargetType="{x:Type Border}">
-													<Setter Property="Height" Value="4" />
-													<Setter Property="CornerRadius" Value="2" />
-													<Style.Triggers>
-														<MultiDataTrigger>
-															<MultiDataTrigger.Conditions>
-																<Condition Binding="{Binding IsMouseOver, ElementName=SeekBarHitArea}" Value="True" />
-																<Condition Binding="{Binding IsLiveStream}" Value="False" />
-															</MultiDataTrigger.Conditions>
-															<Setter Property="Height" Value="6" />
-															<Setter Property="CornerRadius" Value="3" />
-														</MultiDataTrigger>
-														<MultiDataTrigger>
-															<MultiDataTrigger.Conditions>
-																<Condition Binding="{Binding IsScrubbing}" Value="True" />
-																<Condition Binding="{Binding IsLiveStream}" Value="False" />
-															</MultiDataTrigger.Conditions>
-															<Setter Property="Height" Value="6" />
-															<Setter Property="CornerRadius" Value="3" />
-														</MultiDataTrigger>
-													</Style.Triggers>
-												</Style>
-											</Border.Style>
+											<!-- Unplayed straight track pinned to the same flat bottom baseline (y = 12.5) -->
 											<Border
-												Name="ProgressFillBorder"
+												Name="ProgressUnplayedTrack"
+												HorizontalAlignment="Right"
+												VerticalAlignment="Top"
+												Background="#2AFFFFFF"
+												IsHitTestVisible="False">
+												<Border.Style>
+													<Style TargetType="{x:Type Border}">
+														<Setter Property="Height" Value="2.8" />
+														<Setter Property="Margin" Value="0,9.7,0,0" />
+														<Setter Property="CornerRadius" Value="1.4" />
+														<Style.Triggers>
+															<MultiDataTrigger>
+																<MultiDataTrigger.Conditions>
+																	<Condition Binding="{Binding IsMouseOver, ElementName=SeekBarHitArea}" Value="True" />
+																	<Condition Binding="{Binding IsLiveStream}" Value="False" />
+																</MultiDataTrigger.Conditions>
+																<Setter Property="Height" Value="3.8" />
+																<Setter Property="Margin" Value="0,8.7,0,0" />
+																<Setter Property="CornerRadius" Value="1.9" />
+															</MultiDataTrigger>
+															<MultiDataTrigger>
+																<MultiDataTrigger.Conditions>
+																	<Condition Binding="{Binding IsScrubbing}" Value="True" />
+																	<Condition Binding="{Binding IsLiveStream}" Value="False" />
+																</MultiDataTrigger.Conditions>
+																<Setter Property="Height" Value="3.8" />
+																<Setter Property="Margin" Value="0,8.7,0,0" />
+																<Setter Property="CornerRadius" Value="1.9" />
+															</MultiDataTrigger>
+														</Style.Triggers>
+													</Style>
+												</Border.Style>
+											</Border>
+
+											<!-- Subtle edge halo behind the flat played bar (paused, hover, scrub, or Eco) -->
+											<Border
+												Name="FlatPlayedGlow"
 												HorizontalAlignment="Left"
-												CornerRadius="{Binding CornerRadius, ElementName=ProgressTrackBorder}"
-												Width="0">
+												VerticalAlignment="Top"
+												Margin="0,8.7,0,0"
+												Height="3.6"
+												Width="0"
+												CornerRadius="1.8"
+												Opacity="0.38"
+												IsHitTestVisible="False">
+												<UIElement.Effect>
+													<BlurEffect Radius="2.8" RenderingBias="Performance" />
+												</UIElement.Effect>
 												<Border.Background>
 													<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-														<GradientStop x:Name="SeekFillStop1" Color="#60A5FA" Offset="0.0" />
-														<GradientStop x:Name="SeekFillStop2" Color="#A78BFA" Offset="1.0" />
+														<GradientStop x:Name="FlatGlowStop1" Color="#9260A5FA" Offset="0.0" />
+														<GradientStop x:Name="FlatGlowStop2" Color="#92A78BFA" Offset="1.0" />
 													</LinearGradientBrush>
 												</Border.Background>
 											</Border>
-										</Border>
 
+											<!-- Flat played track with crisp hairline top rim (flat bottom at y = 12.5) -->
+											<Border
+												Name="FlatPlayedBar"
+												HorizontalAlignment="Left"
+												VerticalAlignment="Top"
+												Width="0"
+												Opacity="1.0"
+												BorderThickness="0,0.75,0,0"
+												IsHitTestVisible="False">
+												<Border.Style>
+													<Style TargetType="{x:Type Border}">
+														<Setter Property="Height" Value="3.2" />
+														<Setter Property="Margin" Value="0,9.3,0,0" />
+														<Setter Property="CornerRadius" Value="1.6" />
+														<Style.Triggers>
+															<MultiDataTrigger>
+																<MultiDataTrigger.Conditions>
+																	<Condition Binding="{Binding IsMouseOver, ElementName=SeekBarHitArea}" Value="True" />
+																	<Condition Binding="{Binding IsLiveStream}" Value="False" />
+																</MultiDataTrigger.Conditions>
+																<Setter Property="Height" Value="4.2" />
+																<Setter Property="Margin" Value="0,8.3,0,0" />
+																<Setter Property="CornerRadius" Value="2.1" />
+															</MultiDataTrigger>
+															<MultiDataTrigger>
+																<MultiDataTrigger.Conditions>
+																	<Condition Binding="{Binding IsScrubbing}" Value="True" />
+																	<Condition Binding="{Binding IsLiveStream}" Value="False" />
+																</MultiDataTrigger.Conditions>
+																<Setter Property="Height" Value="4.2" />
+																<Setter Property="Margin" Value="0,8.3,0,0" />
+																<Setter Property="CornerRadius" Value="2.1" />
+															</MultiDataTrigger>
+														</Style.Triggers>
+													</Style>
+												</Border.Style>
+												<Border.BorderBrush>
+													<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+														<GradientStop x:Name="FlatRimStop1" Color="#D8FFFFFF" Offset="0.0" />
+														<GradientStop x:Name="FlatRimStop2" Color="#E6FFFFFF" Offset="1.0" />
+													</LinearGradientBrush>
+												</Border.BorderBrush>
+												<Border.Background>
+													<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+														<GradientStop x:Name="FlatSeekFillStop1" Color="#60A5FA" Offset="0.0" />
+														<GradientStop x:Name="FlatSeekFillStop2" Color="#A78BFA" Offset="1.0" />
+													</LinearGradientBrush>
+												</Border.Background>
+											</Border>
+
+											<!-- GPU-composited Flat-Bottom Organic Liquid Ribbon + Luminous Top-Edge Halo -->
+											<Canvas
+												Name="SquigglyPlayedCanvas"
+												Height="18"
+												IsHitTestVisible="False">
+												<Canvas.Clip>
+													<RectangleGeometry x:Name="SquigglyPlayedClip" Rect="0,0,0,18" RadiusX="1.5" RadiusY="1.5" />
+												</Canvas.Clip>
+
+												<Canvas
+													Name="LiquidWaveHost"
+													Height="18"
+													Opacity="0.0"
+													Visibility="Collapsed"
+													IsHitTestVisible="False">
+													<Canvas.RenderTransform>
+														<ScaleTransform x:Name="SquigglyAmplitudeScale" CenterX="0" CenterY="12.5" ScaleX="1.0" ScaleY="0.45" />
+													</Canvas.RenderTransform>
+
+													<!-- Secondary slow-drifting aurora crest (breaks all mechanical periodicity) -->
+													<Path
+														Name="LiquidWaveBackPath"
+														IsHitTestVisible="False">
+														<Path.Fill>
+															<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="112,0" SpreadMethod="Repeat">
+																<GradientStop x:Name="SeekBackStop1" Color="#66A78BFA" Offset="0.0" />
+																<GradientStop x:Name="SeekBackStop2" Color="#7260A5FA" Offset="0.5" />
+																<GradientStop x:Name="SeekBackStop3" Color="#66A78BFA" Offset="1.0" />
+															</LinearGradientBrush>
+														</Path.Fill>
+														<Path.RenderTransform>
+															<TranslateTransform x:Name="LiquidBackPhaseTranslate" X="0" Y="0" />
+														</Path.RenderTransform>
+													</Path>
+
+													<!-- Primary organic flat-bottom body + luminous blurred halo + bright specular crest rim -->
+													<Canvas IsHitTestVisible="False">
+														<Canvas.RenderTransform>
+															<TranslateTransform x:Name="SquigglyPhaseTranslate" X="0" Y="0" />
+														</Canvas.RenderTransform>
+
+														<!-- Delicate glowing aurora halo hugging the undulating top edge -->
+														<Path
+															Name="LiquidGlowBloomPath"
+															StrokeThickness="2.2"
+															StrokeStartLineCap="Round"
+															StrokeEndLineCap="Round"
+															StrokeLineJoin="Round"
+															Opacity="0.46"
+															IsHitTestVisible="False">
+															<UIElement.Effect>
+																<BlurEffect Radius="3.0" RenderingBias="Performance" />
+															</UIElement.Effect>
+															<Path.Stroke>
+																<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
+																	<GradientStop x:Name="SeekHaloStop1" Color="#9284C5FF" Offset="0.0" />
+																	<GradientStop x:Name="SeekHaloStop2" Color="#92C4A8FF" Offset="0.5" />
+																	<GradientStop x:Name="SeekHaloStop3" Color="#9284C5FF" Offset="1.0" />
+																</LinearGradientBrush>
+															</Path.Stroke>
+														</Path>
+
+														<!-- Flat-bottom filled liquid body -->
+														<Path
+															Name="SquigglyWavePath"
+															IsHitTestVisible="False">
+															<Path.Fill>
+																<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
+																	<GradientStop x:Name="SeekFillStop1" Color="#60A5FA" Offset="0.0" />
+																	<GradientStop x:Name="SeekFillStop2" Color="#A78BFA" Offset="0.5" />
+																	<GradientStop x:Name="SeekFillStop3" Color="#60A5FA" Offset="1.0" />
+																</LinearGradientBrush>
+															</Path.Fill>
+														</Path>
+
+														<!-- Hairline luminous specular highlight along the top undulating ridge -->
+														<Path
+															Name="LiquidRimPath"
+															StrokeThickness="0.85"
+															StrokeStartLineCap="Round"
+															StrokeEndLineCap="Round"
+															StrokeLineJoin="Round"
+															Opacity="0.76"
+															IsHitTestVisible="False">
+															<Path.Stroke>
+																<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
+																	<GradientStop x:Name="SeekRimStop1" Color="#D2E2F2FF" Offset="0.0" />
+																	<GradientStop x:Name="SeekRimStop2" Color="#D2F3E8FF" Offset="0.5" />
+																	<GradientStop x:Name="SeekRimStop3" Color="#D2E2F2FF" Offset="1.0" />
+																</LinearGradientBrush>
+															</Path.Stroke>
+														</Path>
+													</Canvas>
+												</Canvas>
+											</Canvas>
+										</Grid>
+
+										<!-- Slender Vertical Pill Thumb + Delicate Radial Light Halo -->
 										<Grid
 											Name="SeekThumbContainer"
-											Width="18"
+											Width="20"
 											Height="18"
 											HorizontalAlignment="Left"
 											VerticalAlignment="Center"
-											Margin="-9,0,0,0"
-											RenderTransformOrigin="0.5,0.5"
+											Margin="-10,0,0,0"
+											RenderTransformOrigin="0.5,0.58"
 											IsHitTestVisible="False">
+											<Grid.Style>
+												<Style TargetType="{x:Type Grid}">
+													<Setter Property="Visibility" Value="Visible" />
+													<Style.Triggers>
+														<DataTrigger Binding="{Binding IsLiveStream}" Value="True">
+															<Setter Property="Visibility" Value="Collapsed" />
+														</DataTrigger>
+													</Style.Triggers>
+												</Style>
+											</Grid.Style>
 											<Grid.RenderTransform>
 												<TransformGroup>
-													<ScaleTransform x:Name="SeekThumbScale" ScaleX="0" ScaleY="0" />
+													<ScaleTransform x:Name="SeekThumbScale" ScaleX="1.0" ScaleY="1.0" />
 													<TranslateTransform x:Name="SeekThumbTranslate" X="0" Y="0" />
 												</TransformGroup>
 											</Grid.RenderTransform>
 											<Ellipse
 												Name="SeekThumbHalo"
-												Width="18"
-												Height="18"
+												Width="16"
+												Height="14"
+												Opacity="0.48"
 												HorizontalAlignment="Center"
-												VerticalAlignment="Center">
+												VerticalAlignment="Top"
+												Margin="0,3.5,0,0">
 												<Ellipse.Fill>
-													<SolidColorBrush x:Name="SeekThumbHaloBrush" Color="#5860A5FA" />
+													<RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+														<GradientStop x:Name="SeekThumbHaloStop1" Color="#94A5C8FF" Offset="0.0" />
+														<GradientStop x:Name="SeekThumbHaloStop2" Color="#2C60A5FA" Offset="0.48" />
+														<GradientStop x:Name="SeekThumbHaloStop3" Color="#0060A5FA" Offset="1.0" />
+													</RadialGradientBrush>
 												</Ellipse.Fill>
 											</Ellipse>
-											<Ellipse
-												Name="SeekThumb"
-												Width="10"
-												Height="10"
+											<Border
+												Name="SeekThumbPill"
+												Width="2.8"
+												Height="10.5"
+												CornerRadius="1.4"
+												Background="#FFFFFF"
 												HorizontalAlignment="Center"
-												VerticalAlignment="Center"
-												Fill="#FFFFFF">
-												<Ellipse.Effect>
-													<DropShadowEffect BlurRadius="6" ShadowDepth="0" Opacity="0.45" Color="#000000" />
-												</Ellipse.Effect>
-											</Ellipse>
+												VerticalAlignment="Top"
+												Margin="0,5.3,0,0" />
 										</Grid>
 									</Grid>
 
-									<Grid Grid.Row="1" Margin="0,0,0,0">
+									<Grid Grid.Row="1" Margin="0,-1,0,0">
 										<TextBlock
-											Foreground="#9494A6"
-											FontSize="9"
+											Foreground="#A2A2B4"
+											FontSize="8.8"
+											FontWeight="Medium"
 											HorizontalAlignment="Left"
 											VerticalAlignment="Center"
 											Text="{Binding PositionString}" />
 
 										<TextBlock
-											Foreground="#9494A6"
-											FontSize="9"
+											Foreground="#848498"
+											FontSize="8.8"
 											HorizontalAlignment="Right"
 											VerticalAlignment="Center"
 											Text="{Binding DurationString}">
@@ -858,87 +1269,108 @@
 									</Grid>
 								</Grid>
 
-								<!-- Playback Controls -->
-								<Grid Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center">
-									<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-										<Button
-											Style="{StaticResource MediaControlButtonStyle}"
-											ToolTip="Previous track"
-											VerticalAlignment="Center"
-											Margin="0,0,16,0"
-											Command="{Binding PreviousCommand}">
-											<Path
-												Data="M2.2,1.5 A0.9,0.9 0 0 1 3.1,2.4 V10.6 A0.9,0.9 0 0 1 1.3,10.6 V2.4 A0.9,0.9 0 0 1 2.2,1.5 Z M12.2,1.8 C12.8,1.4 13.5,1.8 13.5,2.5 V10.5 C13.5,11.2 12.8,11.6 12.2,11.2 L4.9,7.1 C4.3,6.8 4.3,6.2 4.9,5.9 Z"
-												Stretch="Uniform"
-												Width="14"
-												Height="13"
-												HorizontalAlignment="Center"
+								<!-- Frosted Glass Control Dock + Morphing Squircle Play/Pause + Directional Prev/Next -->
+								<Grid Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,1,0,0">
+									<Border
+										Name="PlaybackDockBorder"
+										CornerRadius="20"
+										Padding="6,3"
+										Background="#2E10101A"
+										BorderThickness="1">
+										<Border.BorderBrush>
+											<LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+												<GradientStop Color="#34FFFFFF" Offset="0.0" />
+												<GradientStop Color="#12FFFFFF" Offset="0.55" />
+												<GradientStop Color="#22FFFFFF" Offset="1.0" />
+											</LinearGradientBrush>
+										</Border.BorderBrush>
+										<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+											<Button
+												Style="{StaticResource PrevControlButtonStyle}"
+												ToolTip="Previous track"
 												VerticalAlignment="Center"
-												Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-										</Button>
-										<Button
-											Style="{StaticResource PlayPauseButtonStyle}"
-											ToolTip="Play / Pause"
-											VerticalAlignment="Center"
-											Margin="0,0,16,0"
-											Command="{Binding PlayPauseCommand}">
-											<Grid Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center">
+												Margin="0,0,10,0"
+												Command="{Binding PreviousCommand}">
 												<Path
-													Name="PlayIcon"
-													Data="M3.2,1.8 C2.5,1.4 1.8,1.9 1.8,2.7 V11.3 C1.8,12.1 2.5,12.6 3.2,12.2 L11.4,7.8 C12.1,7.4 12.1,6.6 11.4,6.2 Z"
-													Fill="#0B0B10"
+													Data="M2.2,1.5 A0.9,0.9 0 0 1 3.1,2.4 V10.6 A0.9,0.9 0 0 1 1.3,10.6 V2.4 A0.9,0.9 0 0 1 2.2,1.5 Z M12.2,1.8 C12.8,1.4 13.5,1.8 13.5,2.5 V10.5 C13.5,11.2 12.8,11.6 12.2,11.2 L4.9,7.1 C4.3,6.8 4.3,6.2 4.9,5.9 Z"
 													Stretch="Uniform"
-													Width="13"
-													Height="13"
+													Width="13.5"
+													Height="12.5"
 													HorizontalAlignment="Center"
 													VerticalAlignment="Center"
-													Margin="2,0,0,0">
-													<FrameworkElement.Style>
-														<Style TargetType="{x:Type Path}">
-															<Setter Property="Visibility" Value="Collapsed" />
-															<Style.Triggers>
-																<DataTrigger Value="False" Binding="{Binding IsPlaying}">
-																	<Setter Property="Visibility" Value="Visible" />
-																</DataTrigger>
-															</Style.Triggers>
-														</Style>
-													</FrameworkElement.Style>
-												</Path>
-												<StackPanel
-													Name="PauseIcon"
-													Orientation="Horizontal"
-													HorizontalAlignment="Center"
-													VerticalAlignment="Center">
-													<FrameworkElement.Style>
-														<Style TargetType="{x:Type StackPanel}">
-															<Setter Property="Visibility" Value="Collapsed" />
-															<Style.Triggers>
-																<DataTrigger Value="True" Binding="{Binding IsPlaying}">
-																	<Setter Property="Visibility" Value="Visible" />
-																</DataTrigger>
-															</Style.Triggers>
-														</Style>
-													</FrameworkElement.Style>
-													<Rectangle Width="3.6" Height="12.5" RadiusX="1.8" RadiusY="1.8" Fill="#0B0B10" Margin="0,0,3.2,0" />
-													<Rectangle Width="3.6" Height="12.5" RadiusX="1.8" RadiusY="1.8" Fill="#0B0B10" />
-												</StackPanel>
-											</Grid>
-										</Button>
-										<Button
-											Style="{StaticResource MediaControlButtonStyle}"
-											ToolTip="Next track"
-											VerticalAlignment="Center"
-											Command="{Binding NextCommand}">
-											<Path
-												Data="M11.8,1.5 A0.9,0.9 0 0 1 12.7,2.4 V10.6 A0.9,0.9 0 0 1 10.9,10.6 V2.4 A0.9,0.9 0 0 1 11.8,1.5 Z M1.8,1.8 C1.2,1.4 0.5,1.8 0.5,2.5 V10.5 C0.5,11.2 1.2,11.6 1.8,11.2 L9.1,7.1 C9.7,6.8 9.7,6.2 9.1,5.9 Z"
-												Stretch="Uniform"
-												Width="14"
-												Height="13"
-												HorizontalAlignment="Center"
+													Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+											</Button>
+											<Button
+												Name="PlayPauseButton"
+												Style="{StaticResource PlayPauseButtonStyle}"
+												ToolTip="Play / Pause"
 												VerticalAlignment="Center"
-												Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-										</Button>
-									</StackPanel>
+												Margin="0,0,10,0"
+												Command="{Binding PlayPauseCommand}">
+												<Button.BorderBrush>
+													<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+														<GradientStop x:Name="PlayGlowStop1" Color="#93C5FD" Offset="0.0" />
+														<GradientStop x:Name="PlayGlowStop2" Color="#C4B5FD" Offset="1.0" />
+													</LinearGradientBrush>
+												</Button.BorderBrush>
+												<Grid Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center">
+													<Path
+														Name="PlayIcon"
+														Data="M3.2,1.8 C2.5,1.4 1.8,1.9 1.8,2.7 V11.3 C1.8,12.1 2.5,12.6 3.2,12.2 L11.4,7.8 C12.1,7.4 12.1,6.6 11.4,6.2 Z"
+														Fill="#0B0B10"
+														Stretch="Uniform"
+														Width="12.5"
+														Height="12.5"
+														HorizontalAlignment="Center"
+														VerticalAlignment="Center"
+														Margin="2,0,0,0">
+														<FrameworkElement.Style>
+															<Style TargetType="{x:Type Path}">
+																<Setter Property="Visibility" Value="Collapsed" />
+																<Style.Triggers>
+																	<DataTrigger Value="False" Binding="{Binding IsPlaying}">
+																		<Setter Property="Visibility" Value="Visible" />
+																	</DataTrigger>
+																</Style.Triggers>
+															</Style>
+														</FrameworkElement.Style>
+													</Path>
+													<StackPanel
+														Name="PauseIcon"
+														Orientation="Horizontal"
+														HorizontalAlignment="Center"
+														VerticalAlignment="Center">
+														<FrameworkElement.Style>
+															<Style TargetType="{x:Type StackPanel}">
+																<Setter Property="Visibility" Value="Collapsed" />
+																<Style.Triggers>
+																	<DataTrigger Value="True" Binding="{Binding IsPlaying}">
+																		<Setter Property="Visibility" Value="Visible" />
+																	</DataTrigger>
+																</Style.Triggers>
+															</Style>
+														</FrameworkElement.Style>
+														<Rectangle Width="3.5" Height="12" RadiusX="1.75" RadiusY="1.75" Fill="#0B0B10" Margin="0,0,3.0,0" />
+														<Rectangle Width="3.5" Height="12" RadiusX="1.75" RadiusY="1.75" Fill="#0B0B10" />
+													</StackPanel>
+												</Grid>
+											</Button>
+											<Button
+												Style="{StaticResource NextControlButtonStyle}"
+												ToolTip="Next track"
+												VerticalAlignment="Center"
+												Command="{Binding NextCommand}">
+												<Path
+													Data="M11.8,1.5 A0.9,0.9 0 0 1 12.7,2.4 V10.6 A0.9,0.9 0 0 1 10.9,10.6 V2.4 A0.9,0.9 0 0 1 11.8,1.5 Z M1.8,1.8 C1.2,1.4 0.5,1.8 0.5,2.5 V10.5 C0.5,11.2 1.2,11.6 1.8,11.2 L9.1,7.1 C9.7,6.8 9.7,6.2 9.1,5.9 Z"
+													Stretch="Uniform"
+													Width="13.5"
+													Height="12.5"
+													HorizontalAlignment="Center"
+													VerticalAlignment="Center"
+													Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+											</Button>
+										</StackPanel>
+									</Border>
 								</Grid>
 							</Grid>
 						</Grid>

@@ -41,6 +41,8 @@ namespace DynamicIslandMedia
         private double _dragStartWindowLeft;
         private double _dragStartWindowTop;
         private bool _isScrubbingUi;
+        private bool _isSeekHovered;
+        private double _lastSquigglyTrackWidth;
         private int _seekTooltipGeneration;
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)]
@@ -125,9 +127,35 @@ namespace DynamicIslandMedia
                 IslandBorderStop2 = IslandBorderStop2,
                 SeekFillStop1 = SeekFillStop1,
                 SeekFillStop2 = SeekFillStop2,
+                SeekFillStop3 = SeekFillStop3,
+                SeekBackStop1 = SeekBackStop1,
+                SeekBackStop2 = SeekBackStop2,
+                SeekBackStop3 = SeekBackStop3,
+                SeekHaloStop1 = SeekHaloStop1,
+                SeekHaloStop2 = SeekHaloStop2,
+                SeekHaloStop3 = SeekHaloStop3,
+                SeekRimStop1 = SeekRimStop1,
+                SeekRimStop2 = SeekRimStop2,
+                SeekRimStop3 = SeekRimStop3,
+                FlatSeekFillStop1 = FlatSeekFillStop1,
+                FlatSeekFillStop2 = FlatSeekFillStop2,
+                FlatGlowStop1 = FlatGlowStop1,
+                FlatGlowStop2 = FlatGlowStop2,
+                FlatRimStop1 = FlatRimStop1,
+                FlatRimStop2 = FlatRimStop2,
+                PlayGlowStop1 = PlayGlowStop1,
+                PlayGlowStop2 = PlayGlowStop2,
                 VolumeFillStop1 = VolumeFillStop1,
                 VolumeFillStop2 = VolumeFillStop2,
-                SeekThumbHaloBrush = SeekThumbHaloBrush,
+                SeekThumbHaloStop1 = SeekThumbHaloStop1,
+                SeekThumbHaloStop2 = SeekThumbHaloStop2,
+                SeekThumbHaloStop3 = SeekThumbHaloStop3,
+                LiquidWaveHost = LiquidWaveHost,
+                SquigglyAmplitudeScale = SquigglyAmplitudeScale,
+                SquigglyPhaseTranslate = SquigglyPhaseTranslate,
+                LiquidBackPhaseTranslate = LiquidBackPhaseTranslate,
+                FlatPlayedBar = FlatPlayedBar,
+                FlatPlayedGlow = FlatPlayedGlow,
                 ExpandedColorStop1 = ExpandedColorStop1,
                 ExpandedColorStopMid1 = ExpandedColorStopMid1,
                 ExpandedColorStopMid2 = ExpandedColorStopMid2,
@@ -168,6 +196,7 @@ namespace DynamicIslandMedia
             _fullscreenDetector.SetEnabled(_viewModel.IsMasterEnabled);
 
             _animController.ApplyPerformanceMode(_viewModel.EffectivePerformanceMode);
+            _animController.SetSeekInteractionState(false, _viewModel.IsLiveStream);
             _animController.UpdateAmbientColors(_viewModel.PrimaryColor, _viewModel.SecondaryColor, 0);
 
             if (_viewModel.IsExpanded)
@@ -433,10 +462,12 @@ namespace DynamicIslandMedia
                         break;
 
                     case nameof(MainViewModel.IsLiveStream):
+                        _animController?.SetSeekInteractionState(_isSeekHovered || _isScrubbingUi, _viewModel.IsLiveStream);
                         if (_viewModel.IsLiveStream)
                         {
                             HideSeekHoverVisuals();
                         }
+                        UpdateProgressFill();
                         break;
 
                     case nameof(MainViewModel.PrimaryColor):
@@ -465,19 +496,154 @@ namespace DynamicIslandMedia
 
         private void ProgressTrackBorder_SizeChanged(object sender, SizeChangedEventArgs e)
         {
+            EnsureSquigglyWaveGeometry();
             UpdateProgressFill();
+        }
+
+        private void EnsureSquigglyWaveGeometry()
+        {
+            if (SquigglyWavePath == null || ProgressTrackBorder == null)
+            {
+                return;
+            }
+
+            double trackWidth = ProgressTrackBorder.ActualWidth > 0.0 ? ProgressTrackBorder.ActualWidth : 282.0;
+            if (Math.Abs(trackWidth - _lastSquigglyTrackWidth) < 0.5 && SquigglyWavePath.Data != null)
+            {
+                return;
+            }
+
+            _lastSquigglyTrackWidth = trackWidth;
+
+            const double baselineY = 12.5;
+            const double stepX = 1.5;
+            const double frontPeriod = IslandAnimationController.SquigglyWavelength;
+            const double backPeriod = IslandAnimationController.BackWaveWavelength;
+            double frontTotalWidth = trackWidth + frontPeriod + 8.0;
+            double backTotalWidth = trackWidth + backPeriod + 8.0;
+
+            static double EvalFrontTopY(double x)
+            {
+                double t = (x / frontPeriod) * (2.0 * Math.PI);
+                double raw = (0.50 * Math.Sin(t + 0.25))
+                    + (0.30 * Math.Sin((2.0 * t) + 1.45))
+                    + (0.20 * Math.Sin((3.0 * t) + 2.85));
+                double norm = Math.Clamp((raw + 1.0) * 0.5, 0.0, 1.0);
+                double crest = Math.Pow(norm, 1.15);
+                return baselineY - (2.85 + (crest * 3.15));
+            }
+
+            static double EvalBackTopY(double x)
+            {
+                double t = (x / backPeriod) * (2.0 * Math.PI);
+                double raw = (0.52 * Math.Sin(t + 1.95))
+                    + (0.28 * Math.Sin((2.0 * t) + 0.45))
+                    + (0.20 * Math.Sin((3.0 * t) + 4.15));
+                double norm = Math.Clamp((raw + 1.0) * 0.5, 0.0, 1.0);
+                double crest = Math.Pow(norm, 1.12);
+                return baselineY - (3.05 + (crest * 3.85));
+            }
+
+            // 1) Front flat-bottom filled organic body
+            var frontBody = new StreamGeometry();
+            using (StreamGeometryContext ctx = frontBody.Open())
+            {
+                ctx.BeginFigure(new Point(0.0, baselineY), isFilled: true, isClosed: true);
+                ctx.LineTo(new Point(0.0, EvalFrontTopY(0.0)), isStroked: false, isSmoothJoin: false);
+                for (double x = stepX; x <= frontTotalWidth; x += stepX)
+                {
+                    ctx.LineTo(new Point(x, EvalFrontTopY(x)), isStroked: false, isSmoothJoin: true);
+                }
+                ctx.LineTo(new Point(frontTotalWidth, baselineY), isStroked: false, isSmoothJoin: false);
+            }
+            frontBody.Freeze();
+            SquigglyWavePath.Data = frontBody;
+
+            // 2) Open top-ridge curve shared by the outer blurred halo and the crisp specular rim
+            var frontTopEdge = new StreamGeometry();
+            using (StreamGeometryContext ctx = frontTopEdge.Open())
+            {
+                ctx.BeginFigure(new Point(0.0, EvalFrontTopY(0.0)), isFilled: false, isClosed: false);
+                for (double x = stepX; x <= frontTotalWidth; x += stepX)
+                {
+                    ctx.LineTo(new Point(x, EvalFrontTopY(x)), isStroked: true, isSmoothJoin: true);
+                }
+            }
+            frontTopEdge.Freeze();
+            if (LiquidGlowBloomPath != null)
+            {
+                LiquidGlowBloomPath.Data = frontTopEdge;
+            }
+            if (LiquidRimPath != null)
+            {
+                LiquidRimPath.Data = frontTopEdge;
+            }
+
+            // 3) Secondary slower aurora layer (flat bottom, subtle translucent crest peeking behind)
+            if (LiquidWaveBackPath != null)
+            {
+                var backBody = new StreamGeometry();
+                using (StreamGeometryContext ctx = backBody.Open())
+                {
+                    ctx.BeginFigure(new Point(0.0, baselineY), isFilled: true, isClosed: true);
+                    ctx.LineTo(new Point(0.0, EvalBackTopY(0.0)), isStroked: false, isSmoothJoin: false);
+                    for (double x = stepX; x <= backTotalWidth; x += stepX)
+                    {
+                        ctx.LineTo(new Point(x, EvalBackTopY(x)), isStroked: false, isSmoothJoin: true);
+                    }
+                    ctx.LineTo(new Point(backTotalWidth, baselineY), isStroked: false, isSmoothJoin: false);
+                }
+                backBody.Freeze();
+                LiquidWaveBackPath.Data = backBody;
+            }
         }
 
         private void UpdateProgressFill()
         {
-            if (ProgressFillBorder != null && ProgressTrackBorder != null && ProgressTrackBorder.ActualWidth > 0.0)
+            if (ProgressTrackBorder == null || ProgressTrackBorder.ActualWidth <= 0.0)
             {
-                double fillWidth = Math.Max(0.0, ProgressTrackBorder.ActualWidth * _viewModel.ProgressRatio);
-                ProgressFillBorder.Width = fillWidth;
-                if (SeekThumbTranslate != null)
-                {
-                    SeekThumbTranslate.X = fillWidth;
-                }
+                return;
+            }
+
+            EnsureSquigglyWaveGeometry();
+
+            double trackWidth = ProgressTrackBorder.ActualWidth;
+            double fillWidth = Math.Clamp(trackWidth * _viewModel.ProgressRatio, 0.0, trackWidth);
+            double playedGap = _viewModel.IsLiveStream ? 0.0 : 3.2;
+            double unplayedGap = _viewModel.IsLiveStream ? 0.0 : 4.5;
+            double playedVisualWidth = _viewModel.IsLiveStream
+                ? fillWidth
+                : Math.Max(0.0, fillWidth - playedGap);
+            double unplayedWidth = _viewModel.IsLiveStream
+                ? Math.Max(0.0, trackWidth - fillWidth)
+                : Math.Max(0.0, trackWidth - fillWidth - unplayedGap);
+
+            if (FlatPlayedBar != null)
+            {
+                FlatPlayedBar.Width = playedVisualWidth;
+            }
+
+            if (FlatPlayedGlow != null)
+            {
+                FlatPlayedGlow.Width = playedVisualWidth;
+            }
+
+            if (SquigglyPlayedClip != null)
+            {
+                double corner = Math.Min(1.5, playedVisualWidth * 0.5);
+                SquigglyPlayedClip.RadiusX = corner;
+                SquigglyPlayedClip.RadiusY = corner;
+                SquigglyPlayedClip.Rect = new Rect(0.0, 0.0, playedVisualWidth, 18.0);
+            }
+
+            if (ProgressUnplayedTrack != null)
+            {
+                ProgressUnplayedTrack.Width = unplayedWidth;
+            }
+
+            if (SeekThumbTranslate != null)
+            {
+                SeekThumbTranslate.X = fillWidth;
             }
         }
 
@@ -594,12 +760,15 @@ namespace DynamicIslandMedia
                 return;
             }
 
-            AnimateSeekThumbScale(1.0, 140);
+            _isSeekHovered = true;
+            _animController?.SetSeekInteractionState(true, _viewModel.IsLiveStream);
+            AnimateSeekThumbState(targetScale: 1.22, targetHaloOpacity: 0.72, durationMs: 140);
             UpdateSeekTooltip(GetSeekRatioFromMouse(e), show: true);
         }
 
         private void SeekBarHitArea_MouseLeave(object sender, MouseEventArgs e)
         {
+            _isSeekHovered = false;
             if (!_isScrubbingUi)
             {
                 HideSeekHoverVisuals();
@@ -614,13 +783,14 @@ namespace DynamicIslandMedia
             }
 
             _isScrubbingUi = true;
+            _animController?.SetSeekInteractionState(true, _viewModel.IsLiveStream);
             _viewModel.BeginSeekScrub();
             SeekBarHitArea.CaptureMouse();
 
             double ratio = GetSeekRatioFromMouse(e);
             _viewModel.UpdateSeekPreview(ratio);
             UpdateProgressFill();
-            AnimateSeekThumbScale(1.18, 100);
+            AnimateSeekThumbState(targetScale: 1.32, targetHaloOpacity: 0.85, durationMs: 100);
             UpdateSeekTooltip(ratio, show: true);
             e.Handled = true;
         }
@@ -683,10 +853,13 @@ namespace DynamicIslandMedia
 
             if (SeekBarHitArea.IsMouseOver && !_viewModel.IsLiveStream)
             {
-                AnimateSeekThumbScale(1.0, 120);
+                _isSeekHovered = true;
+                _animController?.SetSeekInteractionState(true, _viewModel.IsLiveStream);
+                AnimateSeekThumbState(targetScale: 1.22, targetHaloOpacity: 0.72, durationMs: 120);
             }
             else
             {
+                _isSeekHovered = false;
                 HideSeekHoverVisuals();
             }
 
@@ -714,21 +887,29 @@ namespace DynamicIslandMedia
             return Math.Clamp(pos.X / ProgressTrackBorder.ActualWidth, 0.0, 1.0);
         }
 
-        private void AnimateSeekThumbScale(double targetScale, int durationMs)
+        private void AnimateSeekThumbState(double targetScale, double targetHaloOpacity, int durationMs)
         {
-            if (SeekThumbScale == null) return;
-
             int fps = _animController?.MorphFps ?? 60;
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             var dur = TimeSpan.FromMilliseconds(durationMs);
 
-            var sx = new DoubleAnimation(targetScale, dur) { EasingFunction = ease };
-            var sy = new DoubleAnimation(targetScale, dur) { EasingFunction = ease };
-            Timeline.SetDesiredFrameRate(sx, fps);
-            Timeline.SetDesiredFrameRate(sy, fps);
+            if (SeekThumbScale != null)
+            {
+                var sx = new DoubleAnimation(targetScale, dur) { EasingFunction = ease };
+                var sy = new DoubleAnimation(targetScale, dur) { EasingFunction = ease };
+                Timeline.SetDesiredFrameRate(sx, fps);
+                Timeline.SetDesiredFrameRate(sy, fps);
 
-            SeekThumbScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
-            SeekThumbScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                SeekThumbScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                SeekThumbScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+            }
+
+            if (SeekThumbHalo != null)
+            {
+                var haloOp = new DoubleAnimation(targetHaloOpacity, dur) { EasingFunction = ease };
+                Timeline.SetDesiredFrameRate(haloOp, fps);
+                SeekThumbHalo.BeginAnimation(UIElement.OpacityProperty, haloOp);
+            }
         }
 
         private void UpdateSeekTooltip(double ratio, bool show)
@@ -775,7 +956,9 @@ namespace DynamicIslandMedia
 
         private void HideSeekHoverVisuals()
         {
-            AnimateSeekThumbScale(0.0, 140);
+            _isSeekHovered = false;
+            _animController?.SetSeekInteractionState(_isScrubbingUi, _viewModel.IsLiveStream);
+            AnimateSeekThumbState(targetScale: 1.0, targetHaloOpacity: 0.48, durationMs: 140);
 
             if (SeekTooltipBorder == null || SeekTooltipBorder.Visibility != Visibility.Visible)
             {
