@@ -69,10 +69,10 @@ namespace DynamicIslandMedia.ViewModels
             _volumePercent = initialVolume.VolumePercent;
             _isMuted = initialVolume.IsMuted;
 
-            // 300ms grace delay on mouse leave so accidental edge exits don't snap-collapse
+            // 300ms grace delay on hover mode; 600ms on click mode so accidental edge exits don't snap-collapse
             _collapseTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(300)
+                Interval = GetCollapseDelay()
             };
             _collapseTimer.Tick += OnCollapseTimerTick;
 
@@ -406,10 +406,30 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     _settings.AutoExpandOnHover = value;
                     _settings.Save();
+                    _collapseTimer.Interval = GetCollapseDelay();
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(ExpandOnClick));
+                    OnPropertyChanged(nameof(ExpandModeDescription));
                 }
             }
         }
+
+        public bool ExpandOnClick
+        {
+            get => !AutoExpandOnHover;
+            set
+            {
+                if (value)
+                {
+                    AutoExpandOnHover = false;
+                }
+            }
+        }
+
+        public string ExpandModeDescription =>
+            AutoExpandOnHover
+                ? "Automatically expands when hovering over the pill, and collapses on mouse leave."
+                : "Stays compact on hover; click the pill to expand.";
 
         public bool StartWithWindows
         {
@@ -601,8 +621,12 @@ namespace DynamicIslandMedia.ViewModels
 
             _pendingLeaveCollapse = false;
             _collapseTimer.Stop();
+            _collapseTimer.Interval = GetCollapseDelay();
             _collapseTimer.Start();
         }
+
+        private TimeSpan GetCollapseDelay() =>
+            TimeSpan.FromMilliseconds(_settings.AutoExpandOnHover ? 300 : 600);
 
         public void CancelCollapseTimer()
         {

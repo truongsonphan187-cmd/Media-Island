@@ -128,7 +128,7 @@ namespace DynamicIslandMedia
                 var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
                 if ((pos.flags & SWP_NOZORDER) == 0)
                 {
-                    _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: false);
+                    _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true, deferToDispatcher: true);
                 }
             }
             else if (WM_TASKBARCREATED != 0 && (uint)msg == WM_TASKBARCREATED && _viewModel.AllowTaskbarOverlay)

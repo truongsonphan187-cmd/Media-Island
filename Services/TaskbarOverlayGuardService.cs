@@ -8,7 +8,7 @@ namespace DynamicIslandMedia.Services
 {
     public sealed class TaskbarOverlayGuardService : IDisposable
     {
-        private const int MaxZOrderWalk = 128;
+        private const int MaxZOrderWalk = 256;
 
         private readonly Func<IntPtr> _targetHwndProvider;
         private readonly Dispatcher _dispatcher;
@@ -22,11 +22,13 @@ namespace DynamicIslandMedia.Services
 
         private IntPtr _foregroundHook;
         private IntPtr _menuPopupEndHook;
+        private IntPtr _captureEndHook;
         private IntPtr _switchEndHook;
         private IntPtr _minimizeEndHook;
         private IntPtr _reorderHook;
 
         private int _settlingStage;
+        private long _backoffUntilTick;
         private bool _isActive;
         private bool _disposed;
 
@@ -39,21 +41,22 @@ namespace DynamicIslandMedia.Services
             _currentProcessId = (uint)Environment.ProcessId;
             _winEventDelegate = OnWinEvent;
 
-            _debounceTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
+            _debounceTimer = new DispatcherTimer(DispatcherPriority.Send, _dispatcher)
             {
-                Interval = TimeSpan.FromMilliseconds(70)
+                Interval = TimeSpan.FromMilliseconds(16)
             };
             _debounceTimer.Tick += OnDebounceTick;
 
             _settlingTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher)
             {
-                Interval = TimeSpan.FromMilliseconds(90)
+                Interval = TimeSpan.FromMilliseconds(60)
             };
             _settlingTimer.Tick += OnSettlingTick;
 
+            // Ultra-lightweight read-only Z-order check (zero Win32 mutations unless actually buried)
             _watchdogTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
             {
-                Interval = TimeSpan.FromMilliseconds(1500)
+                Interval = TimeSpan.FromMilliseconds(250)
             };
             _watchdogTimer.Tick += OnWatchdogTick;
         }
@@ -63,6 +66,8 @@ namespace DynamicIslandMedia.Services
             if (_disposed || _isActive == active) return;
 
             _isActive = active;
+            _backoffUntilTick = 0;
+
             if (active)
             {
                 EnsureHooksInstalled();
@@ -79,13 +84,13 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        public void NotifyZOrderPossiblyChanged(bool immediate = false)
+        public void NotifyZOrderPossiblyChanged(bool immediate = false, bool deferToDispatcher = false)
         {
             if (_disposed || !_isActive) return;
 
-            if (!_dispatcher.CheckAccess())
+            if (deferToDispatcher || !_dispatcher.CheckAccess())
             {
-                _dispatcher.BeginInvoke(() => NotifyZOrderPossiblyChanged(immediate));
+                _dispatcher.BeginInvoke(DispatcherPriority.Send, () => NotifyZOrderPossiblyChanged(immediate, deferToDispatcher: false));
                 return;
             }
 
@@ -106,7 +111,7 @@ namespace DynamicIslandMedia.Services
         {
             _settlingStage = 0;
             _settlingTimer.Stop();
-            _settlingTimer.Interval = TimeSpan.FromMilliseconds(90);
+            _settlingTimer.Interval = TimeSpan.FromMilliseconds(60);
             _settlingTimer.Start();
         }
 
@@ -133,7 +138,7 @@ namespace DynamicIslandMedia.Services
             if (_settlingStage == 0)
             {
                 _settlingStage = 1;
-                _settlingTimer.Interval = TimeSpan.FromMilliseconds(250);
+                _settlingTimer.Interval = TimeSpan.FromMilliseconds(160);
             }
             else
             {
@@ -145,6 +150,13 @@ namespace DynamicIslandMedia.Services
         private void OnWatchdogTick(object? sender, EventArgs e)
         {
             if (!_isActive || _disposed) return;
+
+            long nowTick = Environment.TickCount64;
+            if (nowTick < _backoffUntilTick)
+            {
+                return;
+            }
+
             EnsureAboveTaskbarIfNeeded();
         }
 
@@ -160,7 +172,7 @@ namespace DynamicIslandMedia.Services
                     return;
                 }
 
-                // Yield to our own windows (e.g., SettingsWindow) and active system flyouts/menus
+                // Only yield to our own other windows (e.g., SettingsWindow when user is editing settings)
                 IntPtr fg = GetForegroundWindow();
                 if (fg != IntPtr.Zero)
                 {
@@ -169,21 +181,18 @@ namespace DynamicIslandMedia.Services
                     {
                         return;
                     }
-
-                    if (IsWindowVisible(fg) && IsShellPopupClass(GetWindowClassName(fg)))
-                    {
-                        return;
-                    }
                 }
 
                 if (!NeedsTopmostReassert(hwnd))
                 {
+                    _backoffUntilTick = 0;
                     return;
                 }
 
                 IsAssertingTopmost = true;
                 try
                 {
+                    // Pass 1: Direct HWND_TOPMOST bump (fastest, zero flicker)
                     SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
@@ -192,10 +201,43 @@ namespace DynamicIslandMedia.Services
                         0,
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+
+                    // Pass 2: Windows 11 sometimes ignores HWND_TOPMOST if WS_EX_TOPMOST is already set
+                    // while Shell_TrayWnd holds focus. Atomically re-promote without redraw flicker.
+                    if (NeedsTopmostReassert(hwnd))
+                    {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_NOTOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOREDRAW);
+
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    }
                 }
                 finally
                 {
                     IsAssertingTopmost = false;
+                }
+
+                // If Windows still keeps taskbar above (e.g. elevated/secure desktop transition), back off briefly
+                if (NeedsTopmostReassert(hwnd))
+                {
+                    _backoffUntilTick = Environment.TickCount64 + 800;
+                }
+                else
+                {
+                    _backoffUntilTick = 0;
                 }
             }
             catch (Exception ex)
@@ -207,31 +249,23 @@ namespace DynamicIslandMedia.Services
         private bool NeedsTopmostReassert(IntPtr hwnd)
         {
             long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
-            bool hasTopmostStyle = (exStyle & WS_EX_TOPMOST) != 0;
+            if ((exStyle & WS_EX_TOPMOST) == 0)
+            {
+                return true;
+            }
 
-            bool foundTaskbarAbove = false;
             IntPtr cur = GetWindow(hwnd, GW_HWNDPREV);
             for (int i = 0; i < MaxZOrderWalk && cur != IntPtr.Zero && cur != hwnd; i++)
             {
-                if (IsWindowVisible(cur))
+                if (IsWindowVisible(cur) && IsTaskbarClass(GetWindowClassName(cur)))
                 {
-                    string cls = GetWindowClassName(cur);
-                    if (IsPopupAboveIslandClass(cls))
-                    {
-                        // Yield while Start/Taskbar popup/thumbnail preview is visibly open above us
-                        return false;
-                    }
-
-                    if (IsTaskbarClass(cls))
-                    {
-                        foundTaskbarAbove = true;
-                    }
+                    return true;
                 }
 
                 cur = GetWindow(cur, GW_HWNDPREV);
             }
 
-            return !hasTopmostStyle || foundTaskbarAbove;
+            return false;
         }
 
         private string GetWindowClassName(IntPtr hwnd)
@@ -244,19 +278,6 @@ namespace DynamicIslandMedia.Services
         private static bool IsTaskbarClass(string className) =>
             string.Equals(className, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(className, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
-
-        private static bool IsPopupAboveIslandClass(string className) =>
-            string.Equals(className, "#32768", StringComparison.Ordinal) ||
-            string.Equals(className, "TaskListThumbnailWnd", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(className, "Xaml_WindowedPopupClass", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(className, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(className, "TopLevelWindowForOverflowXamlIsland", StringComparison.OrdinalIgnoreCase);
-
-        private static bool IsShellPopupClass(string className) =>
-            IsPopupAboveIslandClass(className) ||
-            string.Equals(className, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(className, "XamlExplorerHostIslandWindow", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(className, "MultitaskingViewFrame", StringComparison.OrdinalIgnoreCase);
 
         private void EnsureHooksInstalled()
         {
@@ -279,6 +300,18 @@ namespace DynamicIslandMedia.Services
                 _menuPopupEndHook = SetWinEventHook(
                     EVENT_SYSTEM_MENUPOPUPEND,
                     EVENT_SYSTEM_MENUPOPUPEND,
+                    IntPtr.Zero,
+                    _winEventDelegate,
+                    0,
+                    0,
+                    flags);
+            }
+
+            if (_captureEndHook == IntPtr.Zero)
+            {
+                _captureEndHook = SetWinEventHook(
+                    EVENT_SYSTEM_CAPTUREEND,
+                    EVENT_SYSTEM_CAPTUREEND,
                     IntPtr.Zero,
                     _winEventDelegate,
                     0,
@@ -327,6 +360,7 @@ namespace DynamicIslandMedia.Services
         {
             Unhook(ref _foregroundHook);
             Unhook(ref _menuPopupEndHook);
+            Unhook(ref _captureEndHook);
             Unhook(ref _switchEndHook);
             Unhook(ref _minimizeEndHook);
             Unhook(ref _reorderHook);
@@ -384,13 +418,16 @@ namespace DynamicIslandMedia.Services
         private const uint GW_HWNDPREV = 3;
 
         private static readonly IntPtr HWND_TOPMOST = new(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new(-2);
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOREDRAW = 0x0008;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_NOOWNERZORDER = 0x0200;
 
         private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
         private const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
+        private const uint EVENT_SYSTEM_CAPTUREEND = 0x0009;
         private const uint EVENT_SYSTEM_SWITCHEND = 0x0015;
         private const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
         private const uint EVENT_OBJECT_REORDER = 0x8004;

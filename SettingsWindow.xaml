@@ -628,11 +628,43 @@
                 <TextBlock Text="Behavior" Style="{StaticResource SectionHeaderStyle}"/>
                 <Border Style="{StaticResource FluentCardStyle}">
                     <StackPanel>
-                        <CheckBox Content="Expand automatically on mouse hover"
-                                  IsChecked="{Binding AutoExpandOnHover, Mode=TwoWay}"
-                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+                        <TextBlock Text="Expand Trigger"
+                                   Foreground="#E4E4E7"
+                                   FontSize="12.5"
+                                   Margin="0,0,0,8"/>
 
-                        <Border Height="1" Background="#14FFFFFF" Margin="0,10"/>
+                        <Border Background="#121218"
+                                BorderBrush="#14FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="3">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <RadioButton Grid.Column="0"
+                                             Content="On Hover"
+                                             GroupName="ExpandTriggerGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding AutoExpandOnHover, Mode=TwoWay}"
+                                             Margin="0,0,2,0"/>
+                                <RadioButton Grid.Column="1"
+                                             Content="On Click"
+                                             GroupName="ExpandTriggerGroup"
+                                             Style="{StaticResource SegmentedRadioButtonStyle}"
+                                             IsChecked="{Binding ExpandOnClick, Mode=TwoWay}"
+                                             Margin="2,0,0,0"/>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="{Binding ExpandModeDescription}"
+                                   Foreground="#9CA3AF"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="2,8,2,0"/>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
 
                         <CheckBox Content="Launch on Windows startup"
                                   IsChecked="{Binding StartWithWindows, Mode=TwoWay}"
