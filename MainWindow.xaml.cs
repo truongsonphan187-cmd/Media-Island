@@ -123,7 +123,7 @@ namespace DynamicIslandMedia
             }
 
             if (msg == WM_WINDOWPOSCHANGED && lParam != IntPtr.Zero &&
-                _viewModel.AllowTaskbarOverlay && !_taskbarGuard.IsAssertingTopmost)
+                _taskbarGuard.IsActive && !_taskbarGuard.IsAssertingTopmost)
             {
                 var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
                 if ((pos.flags & SWP_NOZORDER) == 0)
@@ -131,9 +131,9 @@ namespace DynamicIslandMedia
                     _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true, deferToDispatcher: true);
                 }
             }
-            else if (WM_TASKBARCREATED != 0 && (uint)msg == WM_TASKBARCREATED && _viewModel.AllowTaskbarOverlay)
+            else if (WM_TASKBARCREATED != 0 && (uint)msg == WM_TASKBARCREATED && _taskbarGuard.IsActive)
             {
-                if (!_viewModel.IsPinned && !_hasCustomPosition)
+                if (_viewModel.AllowTaskbarOverlay && !_viewModel.IsPinned && !_hasCustomPosition)
                 {
                     RepositionWindow();
                 }
@@ -150,10 +150,18 @@ namespace DynamicIslandMedia
                 LiquidGlowOuterPath.Stroke = LiquidGlowBloomPath.Stroke;
             }
 
+            if (NotchShellStrokePath != null && IslandBorder != null)
+            {
+                NotchShellStrokePath.Stroke = IslandBorder.BorderBrush;
+            }
+
             _animController = new IslandAnimationController(new IslandAnimationTargets
             {
                 Window = this,
                 IslandBorder = IslandBorder,
+                IslandContentGrid = IslandContentGrid,
+                NotchShellFillPath = NotchShellFillPath,
+                NotchShellStrokePath = NotchShellStrokePath,
                 BottomHoverBuffer = BottomHoverBuffer,
                 IslandContentClip = IslandContentClip,
                 CompactContentGrid = CompactContentGrid,
@@ -257,7 +265,6 @@ namespace DynamicIslandMedia
             _viewModel.IsCursorInsideIsland = IsCursorInsideIsland;
             _fullscreenDetector.Start();
             _fullscreenDetector.SetEnabled(_viewModel.IsMasterEnabled);
-            SyncTaskbarOverlayGuard();
 
             _animController.ApplyPerformanceMode(_viewModel.EffectivePerformanceMode);
             _animController.SetSeekInteractionState(false, _viewModel.IsLiveStream);
@@ -285,6 +292,9 @@ namespace DynamicIslandMedia
                 Opacity = 1.0;
             }
 
+            // Sync Z-order guard AFTER Visibility is set so IsWindowVisible(_hwnd) is already true
+            SyncTaskbarOverlayGuard();
+
             _animController.SyncActiveAnimations(
                 _viewModel.IsVisible,
                 _isHiddenByFullscreen,
@@ -311,16 +321,15 @@ namespace DynamicIslandMedia
 
         private void SyncTaskbarOverlayGuard()
         {
-            bool active = _viewModel.AllowTaskbarOverlay &&
-                          _viewModel.IsMasterEnabled &&
+            bool active = _viewModel.IsMasterEnabled &&
                           _viewModel.IsVisible &&
                           !_isHiddenByFullscreen;
-            _taskbarGuard.SetActive(active);
+            _taskbarGuard.SetActive(active, includeTaskbar: _viewModel.AllowTaskbarOverlay);
         }
 
         private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason == SessionSwitchReason.SessionUnlock && _viewModel.AllowTaskbarOverlay)
+            if (e.Reason == SessionSwitchReason.SessionUnlock && _taskbarGuard.IsActive)
             {
                 Dispatcher.BeginInvoke(() => _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true));
             }
@@ -363,6 +372,34 @@ namespace DynamicIslandMedia
 
             IslandBorder.VerticalAlignment = verticalAlign;
             IslandBorder.Margin = cardMargin;
+
+            _animController?.SetNotchEdge(ResolveNotchEdge());
+        }
+
+        private NotchEdge ResolveNotchEdge()
+        {
+            if (!_hasCustomPosition)
+            {
+                if (_viewModel.EdgeDistance <= 0.01)
+                {
+                    return _isExpandingDownwards ? NotchEdge.Top : NotchEdge.Bottom;
+                }
+
+                return NotchEdge.None;
+            }
+
+            Rect bounds = WindowPositioningHelper.GetMonitorBoundsInDips(this, _viewModel.AllowTaskbarOverlay);
+            double winHeight = Height > 0.0 ? Height : WindowPositioningHelper.WindowHeight;
+            if (_isExpandingDownwards)
+            {
+                double cardTop = Top + WindowPositioningHelper.IslandEdgeOffset;
+                return cardTop <= bounds.Top + 0.5 ? NotchEdge.Top : NotchEdge.None;
+            }
+            else
+            {
+                double cardBottom = Top + (winHeight - WindowPositioningHelper.IslandEdgeOffset);
+                return cardBottom >= bounds.Bottom - 0.5 ? NotchEdge.Bottom : NotchEdge.None;
+            }
         }
 
         private bool IsCursorInsideIsland()
@@ -406,14 +443,14 @@ namespace DynamicIslandMedia
 
         private (double Width, double Height) GetCurrentCardDimensions()
         {
-            double width = IslandBorder.ActualWidth > 0
-                ? IslandBorder.ActualWidth
+            double width = _animController != null && _animController.CurrentLogicalWidth > 0.0
+                ? _animController.CurrentLogicalWidth
                 : (_viewModel.IsExpanded
                     ? WindowPositioningHelper.ExpandedWidth
                     : (_viewModel.HasMedia ? WindowPositioningHelper.CompactMediaWidth : WindowPositioningHelper.CompactIdleWidth));
 
-            double height = IslandBorder.ActualHeight > 0
-                ? IslandBorder.ActualHeight
+            double height = _animController != null && _animController.CurrentLogicalHeight > 0.0
+                ? _animController.CurrentLogicalHeight
                 : (_viewModel.IsExpanded ? WindowPositioningHelper.ExpandedHeight : WindowPositioningHelper.CompactHeight);
 
             return (width, height);
@@ -441,7 +478,7 @@ namespace DynamicIslandMedia
                     ApplyExpandDirection(expandDown);
                 }
 
-                if (_viewModel.AllowTaskbarOverlay)
+                if (_taskbarGuard.IsActive)
                 {
                     _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
                 }
@@ -454,8 +491,8 @@ namespace DynamicIslandMedia
             {
                 _isHiddenByFullscreen = isFullscreen;
                 _viewModel.SetHiddenByFullscreen(isFullscreen);
-                SyncTaskbarOverlayGuard();
                 _animController?.AnimateVisibility(_viewModel.IsVisible, _isHiddenByFullscreen);
+                SyncTaskbarOverlayGuard();
                 _animController?.SyncActiveAnimations(
                     _viewModel.IsVisible,
                     _isHiddenByFullscreen,
@@ -478,6 +515,7 @@ namespace DynamicIslandMedia
                         else
                         {
                             UpdateProgressFill();
+                            _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
                         }
                         _animController?.AnimateIslandState(
                             _viewModel.IsExpanded,
@@ -501,8 +539,8 @@ namespace DynamicIslandMedia
                         break;
 
                     case nameof(MainViewModel.IsVisible):
-                        SyncTaskbarOverlayGuard();
                         _animController?.AnimateVisibility(_viewModel.IsVisible, _isHiddenByFullscreen);
+                        SyncTaskbarOverlayGuard();
                         _animController?.SyncActiveAnimations(
                             _viewModel.IsVisible,
                             _isHiddenByFullscreen,

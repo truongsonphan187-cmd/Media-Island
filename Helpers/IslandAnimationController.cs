@@ -9,14 +9,27 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using DynamicIslandMedia.Models;
+using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
+using Point = System.Windows.Point;
+using Size = System.Windows.Size;
 
 namespace DynamicIslandMedia.Helpers
 {
+    public enum NotchEdge
+    {
+        None,
+        Top,
+        Bottom
+    }
+
     public sealed class IslandAnimationTargets
     {
         public Window? Window { get; init; }
         public Border? IslandBorder { get; init; }
+        public Grid? IslandContentGrid { get; init; }
+        public Path? NotchShellFillPath { get; init; }
+        public Path? NotchShellStrokePath { get; init; }
         public Border? BottomHoverBuffer { get; init; }
         public RectangleGeometry? IslandContentClip { get; init; }
         public FrameworkElement? CompactContentGrid { get; init; }
@@ -114,9 +127,11 @@ namespace DynamicIslandMedia.Helpers
         }
 
         private const double BackgroundOvershootBleed = 6.0;
+        private const double BackgroundHorizontalBleed = 54.0;
         public const double SquigglyWavelength = 144.0;
         public const double BackWaveWavelength = 112.0;
 
+        private static readonly SolidColorBrush FloatingShellBrush = CreateFrozenBrush(Color.FromArgb(0xED, 0x0B, 0x0B, 0x10));
         private static readonly DropShadowEffect BalancedArtShadow = CreateFrozenShadow(10.0, 2.0, 0.35);
         private static readonly DropShadowEffect HighArtShadow = CreateFrozenShadow(14.0, 2.0, 0.45);
         private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
@@ -133,6 +148,11 @@ namespace DynamicIslandMedia.Helpers
         private int _visibilityGeneration;
         private int _volumeHudGeneration;
         private int _seekWaveGeneration;
+
+        private NotchEdge _notchEdge = NotchEdge.None;
+        private double _currentLogicalWidth = WindowPositioningHelper.CompactMediaWidth;
+        private double _currentLogicalHeight = WindowPositioningHelper.CompactHeight;
+        private double _currentLogicalRadius = 16.0;
 
         private bool _isMorphing;
         private bool _isRenderingHooked;
@@ -181,6 +201,8 @@ namespace DynamicIslandMedia.Helpers
         private static extern uint TimeEndPeriod(uint uMilliseconds);
 
         public int MorphFps => _morphFps;
+        public double CurrentLogicalWidth => _currentLogicalWidth;
+        public double CurrentLogicalHeight => _currentLogicalHeight;
 
         public IslandAnimationController(IslandAnimationTargets targets)
         {
@@ -188,10 +210,16 @@ namespace DynamicIslandMedia.Helpers
 
             if (targets.IslandBorder is { } border && targets.ExpandedBackground is { } background)
             {
-                Thickness inset = border.BorderThickness;
-                background.Width = WindowPositioningHelper.ExpandedWidth + BackgroundOvershootBleed - inset.Left - inset.Right;
-                background.Height = WindowPositioningHelper.ExpandedHeight + BackgroundOvershootBleed - inset.Top - inset.Bottom;
+                background.Width = WindowPositioningHelper.ExpandedWidth + BackgroundHorizontalBleed;
+                background.Height = WindowPositioningHelper.ExpandedHeight + BackgroundOvershootBleed;
             }
+        }
+
+        public void SetNotchEdge(NotchEdge edge)
+        {
+            if (_notchEdge == edge) return;
+            _notchEdge = edge;
+            SetIslandShape(_currentLogicalWidth, _currentLogicalHeight, _currentLogicalRadius);
         }
 
         ~IslandAnimationController()
@@ -328,13 +356,15 @@ namespace DynamicIslandMedia.Helpers
             }
 
             _isRetargeting = _morphKind is MorphKind.Expand or MorphKind.Collapse;
-            _startWidth = ResolveElementWidth(
-                islandBorder,
-                expand ? targetCompactWidth : WindowPositioningHelper.ExpandedWidth);
-            _startHeight = ResolveElementHeight(
-                islandBorder,
-                expand ? WindowPositioningHelper.CompactHeight : WindowPositioningHelper.ExpandedHeight);
-            _startOuterRadius = islandBorder != null ? islandBorder.CornerRadius.TopLeft : (expand ? 16.0 : 23.0);
+            _startWidth = _currentLogicalWidth > 0.0
+                ? _currentLogicalWidth
+                : (expand ? targetCompactWidth : WindowPositioningHelper.ExpandedWidth);
+            _startHeight = _currentLogicalHeight > 0.0
+                ? _currentLogicalHeight
+                : (expand ? WindowPositioningHelper.CompactHeight : WindowPositioningHelper.ExpandedHeight);
+            _startOuterRadius = _currentLogicalRadius > 0.0
+                ? _currentLogicalRadius
+                : (expand ? 16.0 : 23.0);
 
             _startCompactBgOpacity = compactBg != null && compactBg.Visibility == Visibility.Visible
                 ? compactBg.Opacity
@@ -453,7 +483,7 @@ namespace DynamicIslandMedia.Helpers
                 return;
             }
 
-            _startWidth = ResolveElementWidth(_targets.IslandBorder, targetWidth);
+            _startWidth = _currentLogicalWidth > 0.0 ? _currentLogicalWidth : targetWidth;
             if (Math.Abs(_startWidth - targetWidth) < 0.1 && !_isMorphing) return;
 
             _morphTargetCompactWidth = targetWidth;
@@ -1120,9 +1150,110 @@ namespace DynamicIslandMedia.Helpers
             double clampedHeight = Math.Max(20.0, height);
             double clampedRadius = Math.Max(1.0, radius);
 
-            border.Width = clampedWidth;
-            border.Height = clampedHeight;
-            border.CornerRadius = new CornerRadius(clampedRadius);
+            _currentLogicalWidth = clampedWidth;
+            _currentLogicalHeight = clampedHeight;
+            _currentLogicalRadius = clampedRadius;
+
+            bool isNotch = _notchEdge != NotchEdge.None;
+            double innerCornerRadius = Math.Min(clampedRadius, Math.Min(clampedWidth / 2.0, clampedHeight - 1.0));
+            double morphT = Math.Clamp((clampedRadius - 16.0) / (23.0 - 16.0), 0.0, 1.0);
+            double desiredEarRadius = Lerp(6.0, 10.0, morphT);
+            double earRadius = Math.Min(desiredEarRadius, Math.Max(1.0, clampedHeight - innerCornerRadius));
+
+            double innerW;
+            double innerH;
+
+            if (isNotch)
+            {
+                double totalWidth = clampedWidth + (2.0 * earRadius);
+
+                border.Width = totalWidth;
+                border.Height = clampedHeight;
+                border.Background = Brushes.Transparent;
+                border.BorderThickness = new Thickness(0);
+                border.CornerRadius = new CornerRadius(0);
+
+                innerW = totalWidth;
+                innerH = clampedHeight;
+
+                var (fillGeometry, strokeGeometry) = BuildNotchGeometries(
+                    clampedWidth,
+                    clampedHeight,
+                    earRadius,
+                    innerCornerRadius,
+                    _notchEdge == NotchEdge.Top);
+
+                if (_targets.IslandContentGrid is { } contentGrid)
+                {
+                    contentGrid.Clip = fillGeometry;
+                }
+
+                if (_targets.NotchShellFillPath is { } fillPath)
+                {
+                    fillPath.Data = fillGeometry;
+                    fillPath.Visibility = Visibility.Visible;
+                }
+
+                if (_targets.NotchShellStrokePath is { } strokePath)
+                {
+                    strokePath.Data = strokeGeometry;
+                    strokePath.Visibility = Visibility.Visible;
+                }
+
+                if (_targets.CompactAmbientBackground is { Visibility: Visibility.Visible } background)
+                {
+                    var zeroCr = new CornerRadius(0);
+                    background.CornerRadius = zeroCr;
+                    if (_targets.CompactAmbientSheen is { } sheen)
+                    {
+                        sheen.CornerRadius = zeroCr;
+                    }
+                }
+            }
+            else
+            {
+                border.Width = clampedWidth;
+                border.Height = clampedHeight;
+                border.Background = FloatingShellBrush;
+                border.BorderThickness = new Thickness(1);
+                border.CornerRadius = new CornerRadius(clampedRadius);
+
+                if (_targets.NotchShellFillPath is { } fillPath)
+                {
+                    fillPath.Visibility = Visibility.Collapsed;
+                }
+
+                if (_targets.NotchShellStrokePath is { } strokePath)
+                {
+                    strokePath.Visibility = Visibility.Collapsed;
+                }
+
+                innerW = Math.Max(0.0, clampedWidth - 2.0);
+                innerH = Math.Max(0.0, clampedHeight - 2.0);
+                double innerRadius = Math.Max(0.0, clampedRadius - 1.0);
+
+                if (_targets.CompactAmbientBackground is { Visibility: Visibility.Visible } background)
+                {
+                    var cr = new CornerRadius(innerRadius);
+                    background.CornerRadius = cr;
+                    if (_targets.CompactAmbientSheen is { } sheen)
+                    {
+                        sheen.CornerRadius = cr;
+                    }
+                }
+
+                if (_targets.IslandContentClip is { } clip)
+                {
+                    clip.Rect = new Rect(0, 0, innerW, innerH);
+                    clip.RadiusX = innerRadius;
+                    clip.RadiusY = innerRadius;
+
+                    if (_targets.IslandContentGrid is { } contentGrid && !ReferenceEquals(contentGrid.Clip, clip))
+                    {
+                        contentGrid.Clip = clip;
+                    }
+                }
+            }
 
             if (_targets.BottomHoverBuffer is { } hoverBuffer)
             {
@@ -1131,29 +1262,14 @@ namespace DynamicIslandMedia.Helpers
 
             if (_targets.ExpandedBackgroundOffset is { } offset)
             {
-                double bgFullWidth = WindowPositioningHelper.ExpandedWidth + BackgroundOvershootBleed;
-                double halfBleed = BackgroundOvershootBleed / 2.0;
+                double bgFullWidth = WindowPositioningHelper.ExpandedWidth + BackgroundHorizontalBleed;
+                double halfBleedY = BackgroundOvershootBleed / 2.0;
 
-                // Keep the expanded ambient canvas centered and full-bleed even through spring cushion overshoot.
-                offset.X = (clampedWidth - bgFullWidth) / 2.0;
+                // Keep the expanded ambient canvas centered and full-bleed across both floating pill and notch ears.
+                offset.X = (innerW - bgFullWidth) / 2.0;
                 offset.Y = border.VerticalAlignment == VerticalAlignment.Top
-                    ? -halfBleed
-                    : clampedHeight - WindowPositioningHelper.ExpandedHeight - halfBleed;
-            }
-
-            Thickness inset = border.BorderThickness;
-            double innerW = Math.Max(0.0, clampedWidth - inset.Left - inset.Right);
-            double innerH = Math.Max(0.0, clampedHeight - inset.Top - inset.Bottom);
-            double innerRadius = Math.Max(0.0, clampedRadius - inset.Left);
-
-            if (_targets.CompactAmbientBackground is { Visibility: Visibility.Visible } background)
-            {
-                var cr = new CornerRadius(innerRadius);
-                background.CornerRadius = cr;
-                if (_targets.CompactAmbientSheen is { } sheen)
-                {
-                    sheen.CornerRadius = cr;
-                }
+                    ? -halfBleedY
+                    : innerH - WindowPositioningHelper.ExpandedHeight - halfBleedY;
             }
 
             if (_targets.CompactCenterTranslate is { } compactCenter)
@@ -1167,13 +1283,103 @@ namespace DynamicIslandMedia.Helpers
                 expandedCenter.X = (innerW - 368.0) / 2.0;
                 expandedCenter.Y = (innerH - 138.0) / 2.0;
             }
+        }
 
-            if (_targets.IslandContentClip is { } clip)
+        private static (StreamGeometry Fill, StreamGeometry Stroke) BuildNotchGeometries(
+            double bodyWidth,
+            double height,
+            double earRadius,
+            double innerCornerRadius,
+            bool isTopNotch)
+        {
+            double er = earRadius;
+            double ir = innerCornerRadius;
+            double totalW = bodyWidth + (2.0 * er);
+            var earArcSize = new Size(er, er);
+            var innerArcSize = new Size(ir, ir);
+            bool hasVerticalWall = (height - ir) > (er + 0.01);
+
+            static void TraceContour(
+                StreamGeometryContext ctx,
+                double w,
+                double h,
+                double earR,
+                double innerR,
+                double totW,
+                Size earSz,
+                Size innerSz,
+                bool hasWall,
+                bool topNotch,
+                bool isFilled,
+                bool isClosed,
+                bool isStroked)
             {
-                clip.Rect = new Rect(0, 0, innerW, innerH);
-                clip.RadiusX = innerRadius;
-                clip.RadiusY = innerRadius;
+                double leftWallX = earR;
+                double rightWallX = earR + w;
+                double leftFlatX = earR + innerR;
+                double rightFlatX = rightWallX - innerR;
+
+                if (topNotch)
+                {
+                    ctx.BeginFigure(new Point(0.0, 0.0), isFilled, isClosed);
+                    // Top-left concave ear (center at (0, earR), 12->3 o'clock = Clockwise)
+                    ctx.ArcTo(new Point(leftWallX, earR), earSz, 0.0, false, SweepDirection.Clockwise, isStroked, true);
+                    if (hasWall)
+                    {
+                        ctx.LineTo(new Point(leftWallX, h - innerR), isStroked, true);
+                    }
+                    // Bottom-left convex corner (center at (earR + innerR, h - innerR), 9->6 o'clock = Counterclockwise)
+                    ctx.ArcTo(new Point(leftFlatX, h), innerSz, 0.0, false, SweepDirection.Counterclockwise, isStroked, true);
+                    ctx.LineTo(new Point(rightFlatX, h), isStroked, true);
+                    // Bottom-right convex corner (center at (rightFlatX, h - innerR), 6->3 o'clock = Counterclockwise)
+                    ctx.ArcTo(new Point(rightWallX, h - innerR), innerSz, 0.0, false, SweepDirection.Counterclockwise, isStroked, true);
+                    if (hasWall)
+                    {
+                        ctx.LineTo(new Point(rightWallX, earR), isStroked, true);
+                    }
+                    // Top-right concave ear (center at (totW, earR), 9->12 o'clock = Clockwise)
+                    ctx.ArcTo(new Point(totW, 0.0), earSz, 0.0, false, SweepDirection.Clockwise, isStroked, true);
+                }
+                else
+                {
+                    ctx.BeginFigure(new Point(0.0, h), isFilled, isClosed);
+                    // Bottom-left concave ear (center at (0, h - earR), 6->3 o'clock = Counterclockwise)
+                    ctx.ArcTo(new Point(leftWallX, h - earR), earSz, 0.0, false, SweepDirection.Counterclockwise, isStroked, true);
+                    if (hasWall)
+                    {
+                        ctx.LineTo(new Point(leftWallX, innerR), isStroked, true);
+                    }
+                    // Top-left convex corner (center at (earR + innerR, innerR), 9->12 o'clock = Clockwise)
+                    ctx.ArcTo(new Point(leftFlatX, 0.0), innerSz, 0.0, false, SweepDirection.Clockwise, isStroked, true);
+                    ctx.LineTo(new Point(rightFlatX, 0.0), isStroked, true);
+                    // Top-right convex corner (center at (rightFlatX, innerR), 12->3 o'clock = Clockwise)
+                    ctx.ArcTo(new Point(rightWallX, innerR), innerSz, 0.0, false, SweepDirection.Clockwise, isStroked, true);
+                    if (hasWall)
+                    {
+                        ctx.LineTo(new Point(rightWallX, h - earR), isStroked, true);
+                    }
+                    // Bottom-right concave ear (center at (totW, h - earR), 9->6 o'clock = Counterclockwise)
+                    ctx.ArcTo(new Point(totW, h), earSz, 0.0, false, SweepDirection.Counterclockwise, isStroked, true);
+                }
             }
+
+            var fill = new StreamGeometry();
+            using (StreamGeometryContext ctx = fill.Open())
+            {
+                TraceContour(ctx, bodyWidth, height, er, ir, totalW, earArcSize, innerArcSize, hasVerticalWall, isTopNotch,
+                    isFilled: true, isClosed: true, isStroked: false);
+            }
+            fill.Freeze();
+
+            var stroke = new StreamGeometry();
+            using (StreamGeometryContext ctx = stroke.Open())
+            {
+                TraceContour(ctx, bodyWidth, height, er, ir, totalW, earArcSize, innerArcSize, hasVerticalWall, isTopNotch,
+                    isFilled: false, isClosed: false, isStroked: true);
+            }
+            stroke.Freeze();
+
+            return (fill, stroke);
         }
 
         private void CompleteActiveMorph()
@@ -1807,6 +2013,13 @@ namespace DynamicIslandMedia.Helpers
             if (!double.IsNaN(element.Height) && element.Height > 0.0) return element.Height;
             if (element.ActualHeight > 0.0) return element.ActualHeight;
             return fallback;
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
         }
 
         private static DropShadowEffect CreateFrozenShadow(double blurRadius, double shadowDepth, double opacity)

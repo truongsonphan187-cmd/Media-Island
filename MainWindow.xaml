@@ -464,10 +464,16 @@
 						<GradientStop x:Name="IslandBorderStop2" Color="#24FFFFFF" Offset="1.0" />
 					</LinearGradientBrush>
 				</Border.BorderBrush>
-				<Grid>
+				<Grid Name="IslandContentGrid">
 					<Grid.Clip>
 						<RectangleGeometry x:Name="IslandContentClip" Rect="0,0,200,30" RadiusX="15" RadiusY="15" />
 					</Grid.Clip>
+					<!-- Liquid Obsidian notch silhouette fill (used automatically when EdgeDistance == 0px) -->
+					<Path
+						Name="NotchShellFillPath"
+						Fill="#ED0B0B10"
+						Visibility="Collapsed"
+						IsHitTestVisible="True" />
 					<!-- Compact Pill Ambient Glow + Top Specular Sheen -->
 					<Border
 						Name="CompactAmbientBackground"
@@ -1524,6 +1530,16 @@
 								VerticalAlignment="Center" />
 						</StackPanel>
 					</Border>
+
+					<!-- Crisp 1px inner specular rim for Notch mode (2px stroke clipped to exact notch contour; open along bezel) -->
+					<Path
+						Name="NotchShellStrokePath"
+						StrokeThickness="2"
+						StrokeStartLineCap="Flat"
+						StrokeEndLineCap="Flat"
+						StrokeLineJoin="Round"
+						Visibility="Collapsed"
+						IsHitTestVisible="False" />
 				</Grid>
 			</Border>
 		</Grid>

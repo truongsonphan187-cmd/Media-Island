@@ -30,8 +30,10 @@ namespace DynamicIslandMedia.Services
         private int _settlingStage;
         private long _backoffUntilTick;
         private bool _isActive;
+        private bool _includeTaskbar;
         private bool _disposed;
 
+        public bool IsActive => _isActive;
         public bool IsAssertingTopmost { get; private set; }
 
         public TaskbarOverlayGuardService(Func<IntPtr> targetHwndProvider, Dispatcher dispatcher)
@@ -53,7 +55,7 @@ namespace DynamicIslandMedia.Services
             };
             _settlingTimer.Tick += OnSettlingTick;
 
-            // Ultra-lightweight read-only Z-order check (zero Win32 mutations unless actually buried)
+            // Ultra-lightweight read-only Z-order check (zero Win32 mutations unless actually covered)
             _watchdogTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(250)
@@ -61,17 +63,25 @@ namespace DynamicIslandMedia.Services
             _watchdogTimer.Tick += OnWatchdogTick;
         }
 
-        public void SetActive(bool active)
+        public void SetActive(bool active, bool includeTaskbar)
         {
-            if (_disposed || _isActive == active) return;
+            if (_disposed) return;
 
+            bool stateChanged = _isActive != active || _includeTaskbar != includeTaskbar;
+            if (!stateChanged) return;
+
+            bool wasActive = _isActive;
             _isActive = active;
+            _includeTaskbar = includeTaskbar;
             _backoffUntilTick = 0;
 
             if (active)
             {
-                EnsureHooksInstalled();
-                _watchdogTimer.Start();
+                if (!wasActive)
+                {
+                    EnsureHooksInstalled();
+                    _watchdogTimer.Start();
+                }
                 NotifyZOrderPossiblyChanged(immediate: true);
             }
             else
@@ -97,7 +107,8 @@ namespace DynamicIslandMedia.Services
             if (immediate)
             {
                 _debounceTimer.Stop();
-                EnsureAboveTaskbarIfNeeded();
+                _backoffUntilTick = 0;
+                EnsureOnTopIfNeeded();
                 ArmSettlingBurst();
             }
             else
@@ -120,7 +131,7 @@ namespace DynamicIslandMedia.Services
             _debounceTimer.Stop();
             if (!_isActive || _disposed) return;
 
-            EnsureAboveTaskbarIfNeeded();
+            EnsureOnTopIfNeeded();
             ArmSettlingBurst();
         }
 
@@ -133,7 +144,7 @@ namespace DynamicIslandMedia.Services
                 return;
             }
 
-            EnsureAboveTaskbarIfNeeded();
+            EnsureOnTopIfNeeded();
 
             if (_settlingStage == 0)
             {
@@ -157,10 +168,10 @@ namespace DynamicIslandMedia.Services
                 return;
             }
 
-            EnsureAboveTaskbarIfNeeded();
+            EnsureOnTopIfNeeded();
         }
 
-        private void EnsureAboveTaskbarIfNeeded()
+        private void EnsureOnTopIfNeeded()
         {
             if (!_isActive || _disposed) return;
 
@@ -202,8 +213,8 @@ namespace DynamicIslandMedia.Services
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 
-                    // Pass 2: Windows 11 sometimes ignores HWND_TOPMOST if WS_EX_TOPMOST is already set
-                    // while Shell_TrayWnd holds focus. Atomically re-promote without redraw flicker.
+                    // Pass 2: Windows 10/11 can ignore HWND_TOPMOST if WS_EX_TOPMOST is already set
+                    // while another topmost window or Shell_TrayWnd holds focus. Atomically re-promote.
                     if (NeedsTopmostReassert(hwnd))
                     {
                         SetWindowPos(
@@ -230,7 +241,7 @@ namespace DynamicIslandMedia.Services
                     IsAssertingTopmost = false;
                 }
 
-                // If Windows still keeps taskbar above (e.g. elevated/secure desktop transition), back off briefly
+                // If Windows still keeps an elevated topmost or higher-band window above us, back off briefly
                 if (NeedsTopmostReassert(hwnd))
                 {
                     _backoffUntilTick = Environment.TickCount64 + 800;
@@ -254,12 +265,39 @@ namespace DynamicIslandMedia.Services
                 return true;
             }
 
+            bool hasIslandRect = GetWindowRect(hwnd, out RECT islandRect);
+
             IntPtr cur = GetWindow(hwnd, GW_HWNDPREV);
             for (int i = 0; i < MaxZOrderWalk && cur != IntPtr.Zero && cur != hwnd; i++)
             {
-                if (IsWindowVisible(cur) && IsTaskbarClass(GetWindowClassName(cur)))
+                if (IsWindowVisible(cur) && !IsIconic(cur))
                 {
-                    return true;
+                    _ = GetWindowThreadProcessId(cur, out uint pid);
+                    if (pid != _currentProcessId && !IsWindowCloaked(cur))
+                    {
+                        string cls = GetWindowClassName(cur);
+                        if (IsTaskbarClass(cls))
+                        {
+                            if (_includeTaskbar)
+                            {
+                                return true;
+                            }
+                        }
+                        else if (!IsHigherBandShellClass(cls))
+                        {
+                            // Ignore pure click-through overlays (e.g. screen tint / cursor highlighters)
+                            long curExStyle = GetWindowLongPtr(cur, GWL_EXSTYLE).ToInt64();
+                            bool isClickThroughOverlay = (curExStyle & (WS_EX_TRANSPARENT | WS_EX_LAYERED)) == (WS_EX_TRANSPARENT | WS_EX_LAYERED);
+                            if (!isClickThroughOverlay &&
+                                GetWindowRect(cur, out RECT otherRect) &&
+                                otherRect.Right > otherRect.Left &&
+                                otherRect.Bottom > otherRect.Top &&
+                                (!hasIslandRect || RectsIntersect(islandRect, otherRect)))
+                            {
+                                return true;
+                            }
+                        }
+                    }
                 }
 
                 cur = GetWindow(cur, GW_HWNDPREV);
@@ -267,6 +305,14 @@ namespace DynamicIslandMedia.Services
 
             return false;
         }
+
+        private static bool IsWindowCloaked(IntPtr hwnd)
+        {
+            return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+        }
+
+        private static bool RectsIntersect(RECT a, RECT b) =>
+            a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
 
         private string GetWindowClassName(IntPtr hwnd)
         {
@@ -278,6 +324,14 @@ namespace DynamicIslandMedia.Services
         private static bool IsTaskbarClass(string className) =>
             string.Equals(className, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(className, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsHigherBandShellClass(string className) =>
+            string.Equals(className, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(className, "XamlExplorerHostIslandWindow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(className, "MultitaskingViewFrame", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(className, "Shell_InputSwitchTopLevelWindow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(className, "MSCTFIME UI", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(className, "IME", StringComparison.OrdinalIgnoreCase);
 
         private void EnsureHooksInstalled()
         {
@@ -415,7 +469,10 @@ namespace DynamicIslandMedia.Services
 
         private const int GWL_EXSTYLE = -20;
         private const long WS_EX_TOPMOST = 0x00000008;
+        private const long WS_EX_TRANSPARENT = 0x00000020;
+        private const long WS_EX_LAYERED = 0x00080000;
         private const uint GW_HWNDPREV = 3;
+        private const int DWMWA_CLOAKED = 14;
 
         private static readonly IntPtr HWND_TOPMOST = new(-1);
         private static readonly IntPtr HWND_NOTOPMOST = new(-2);
@@ -435,6 +492,15 @@ namespace DynamicIslandMedia.Services
         private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
         private const int OBJID_WINDOW = 0;
         private const int CHILDID_SELF = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         private delegate void WinEventDelegate(
             IntPtr hWinEventHook,
@@ -474,6 +540,17 @@ namespace DynamicIslandMedia.Services
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
