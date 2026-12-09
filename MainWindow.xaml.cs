@@ -45,6 +45,7 @@ namespace DynamicIslandMedia
         private readonly AppSettings _settings;
         private readonly FullscreenDetectionService _fullscreenDetector;
         private readonly TaskbarOverlayGuardService _taskbarGuard;
+        private readonly WindowsThemeService _themeService;
         private IslandAnimationController? _animController;
 
         private IntPtr _hwnd;
@@ -87,6 +88,8 @@ namespace DynamicIslandMedia
             _fullscreenDetector = new FullscreenDetectionService(() => _hwnd);
             _fullscreenDetector.FullscreenChanged += FullscreenDetector_FullscreenChanged;
             _taskbarGuard = new TaskbarOverlayGuardService(() => _hwnd, Dispatcher);
+            _themeService = new WindowsThemeService();
+            _themeService.LightThemeChanged += ThemeService_LightThemeChanged;
 
             Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
@@ -165,6 +168,16 @@ namespace DynamicIslandMedia
                 BottomHoverBuffer = BottomHoverBuffer,
                 IslandContentClip = IslandContentClip,
                 CompactContentGrid = CompactContentGrid,
+                IdlePillContent = IdlePillContent,
+                IdleContentScale = IdleContentScale,
+                DormantPillContent = DormantPillContent,
+                DormantContentScale = DormantContentScale,
+                DormantWeekdayBrush = DormantWeekdayBrush,
+                DormantDividerBrush = DormantDividerBrush,
+                DormantDateBrush = DormantDateBrush,
+                DormantSurfaceBrush = DormantSurfaceBrush,
+                DormantCardBorderBrush = DormantCardBorderBrush,
+                DormantSleeveBrush = DormantSleeveBrush,
                 ExpandedContentGrid = ExpandedContentGrid,
                 CompactScale = CompactScale,
                 CompactCenterTranslate = CompactCenterTranslate,
@@ -269,6 +282,7 @@ namespace DynamicIslandMedia
             _animController.ApplyPerformanceMode(_viewModel.EffectivePerformanceMode);
             _animController.SetSeekInteractionState(false, _viewModel.IsLiveStream);
             _animController.UpdateAmbientColors(_viewModel.PrimaryColor, _viewModel.SecondaryColor, 0);
+            _animController.SetCompactPresenceState(_viewModel.HasMedia, _viewModel.IsDormant, _themeService.IsLightTheme, animate: false);
 
             if (_viewModel.IsExpanded)
             {
@@ -276,7 +290,7 @@ namespace DynamicIslandMedia
             }
             else
             {
-                _animController.AnimateCompactWidth(false, _viewModel.HasMedia);
+                _animController.SetCompactWidthImmediate(_viewModel.HasMedia, _viewModel.IsDormant);
             }
 
             UpdateProgressFill();
@@ -307,6 +321,7 @@ namespace DynamicIslandMedia
             SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
             SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
             _fullscreenDetector.FullscreenChanged -= FullscreenDetector_FullscreenChanged;
+            _themeService.LightThemeChanged -= ThemeService_LightThemeChanged;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _viewModel.RequestResetPosition -= OnRequestResetPosition;
             _viewModel.IsCursorInsideIsland = null;
@@ -316,7 +331,13 @@ namespace DynamicIslandMedia
 
             _animController?.StopAll();
             _taskbarGuard.Dispose();
+            _themeService.Dispose();
             _fullscreenDetector.Dispose();
+        }
+
+        private void ThemeService_LightThemeChanged(object? sender, bool isLightTheme)
+        {
+            Dispatcher.BeginInvoke(() => _animController?.UpdateDormantTheme(isLightTheme, animate: true));
         }
 
         private void SyncTaskbarOverlayGuard()
@@ -447,7 +468,11 @@ namespace DynamicIslandMedia
                 ? _animController.CurrentLogicalWidth
                 : (_viewModel.IsExpanded
                     ? WindowPositioningHelper.ExpandedWidth
-                    : (_viewModel.HasMedia ? WindowPositioningHelper.CompactMediaWidth : WindowPositioningHelper.CompactIdleWidth));
+                    : (_viewModel.HasMedia
+                        ? WindowPositioningHelper.CompactMediaWidth
+                        : (_viewModel.IsDormant
+                            ? WindowPositioningHelper.CompactDormantWidth
+                            : WindowPositioningHelper.CompactIdleWidth)));
 
             double height = _animController != null && _animController.CurrentLogicalHeight > 0.0
                 ? _animController.CurrentLogicalHeight
@@ -638,9 +663,30 @@ namespace DynamicIslandMedia
                         break;
 
                     case nameof(MainViewModel.HasMedia):
+                        _animController?.SetCompactPresenceState(
+                            _viewModel.HasMedia,
+                            _viewModel.IsDormant,
+                            _themeService.IsLightTheme,
+                            animate: true);
                         if (!_viewModel.IsExpanded)
                         {
-                            _animController?.AnimateCompactWidth(false, _viewModel.HasMedia);
+                            _animController?.AnimateCompactWidth(false, _viewModel.HasMedia, _viewModel.IsDormant);
+                        }
+                        break;
+
+                    case nameof(MainViewModel.IsDormant):
+                        _animController?.SetCompactPresenceState(
+                            _viewModel.HasMedia,
+                            _viewModel.IsDormant,
+                            _themeService.IsLightTheme,
+                            animate: true);
+                        if (!_viewModel.IsExpanded)
+                        {
+                            _animController?.AnimateCompactWidth(
+                                false,
+                                _viewModel.HasMedia,
+                                _viewModel.IsDormant,
+                                slowDormantGlide: _viewModel.IsDormant);
                         }
                         break;
 
@@ -959,6 +1005,44 @@ namespace DynamicIslandMedia
             ApplyExpandDirection(expandDown);
 
             ResumeHoverAfterCapture();
+        }
+
+        private void AlbumArtBorder_MouseEnter(object sender, MouseEventArgs e)
+        {
+            if (!_viewModel.IsExpanded || !_viewModel.HasMedia) return;
+            AnimateAlbumArtScale(1.035, 140);
+        }
+
+        private void AlbumArtBorder_MouseLeave(object sender, MouseEventArgs e)
+        {
+            AnimateAlbumArtScale(1.0, 160);
+        }
+
+        private void AlbumArtBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_viewModel.IsExpanded || !_viewModel.HasMedia) return;
+
+            e.Handled = true;
+            _viewModel.CancelCollapseTimer();
+            AnimateAlbumArtScale(0.94, 70, bounceBackTo: AlbumArtBorder.IsMouseOver ? 1.035 : 1.0);
+            _viewModel.ActivateMediaSource();
+        }
+
+        private void AnimateAlbumArtScale(double target, int durationMs, double? bounceBackTo = null)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(durationMs);
+            var sx = new DoubleAnimation(target, dur) { EasingFunction = ease };
+            var sy = new DoubleAnimation(target, dur) { EasingFunction = ease };
+
+            if (bounceBackTo.HasValue)
+            {
+                double next = bounceBackTo.Value;
+                sx.Completed += (_, _) => AnimateAlbumArtScale(next, 140);
+            }
+
+            AlbumArtClickScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+            AlbumArtClickScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
         }
 
         private void IslandBorder_MouseRightButtonDown(object sender, MouseButtonEventArgs e)

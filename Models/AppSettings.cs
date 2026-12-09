@@ -40,6 +40,7 @@ namespace DynamicIslandMedia.Models
 
         public bool IsMasterEnabled { get; set; } = true;
         public bool AutoHideWhenIdle { get; set; } = false;
+        public bool ShowDateWhenIdle { get; set; } = true;
         public bool AutoExpandOnHover { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
 

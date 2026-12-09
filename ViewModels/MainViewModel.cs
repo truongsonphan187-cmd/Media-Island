@@ -1,5 +1,8 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -19,20 +22,28 @@ namespace DynamicIslandMedia.ViewModels
         private readonly AppSettings _settings;
         private readonly PowerStateService _powerStateService;
         private readonly SystemVolumeService _volumeService;
+        private readonly MediaSourceActivatorService _mediaSourceActivator = new();
 
         private readonly DispatcherTimer _collapseTimer;
         private readonly DispatcherTimer _noMediaGraceTimer;
         private readonly DispatcherTimer _settingsSaveTimer;
         private readonly DispatcherTimer _volumeHudTimer;
+        private readonly DispatcherTimer _dateRefreshTimer;
 
         private MediaPlaybackInfo _currentMedia = new();
         private bool _isExpanded;
         private bool _isPinned;
         private bool _isVisible;
+        private bool _isDormant;
+        private bool _hasEverShownMedia;
         private bool _isMasterEnabled = true;
         private bool _isHiddenByFullscreen;
         private string _islandPosition = AppSettings.PositionBottom;
         private double _edgeDistance = AppSettings.DefaultEdgeDistance;
+        private string _dormantWeekdayText = string.Empty;
+        private string _dormantDateText = string.Empty;
+        private string _dormantPromptHeadline = string.Empty;
+        private string _dormantPromptSubtitle = string.Empty;
 
         private bool _isScrubbing;
         private double _scrubPreviewRatio;
@@ -97,6 +108,14 @@ namespace DynamicIslandMedia.ViewModels
             };
             _volumeHudTimer.Tick += OnVolumeHudTimerTick;
 
+            // Low-overhead 30s clock check so Dormant monochrome date rolls over cleanly at midnight
+            _dateRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(30)
+            };
+            _dateRefreshTimer.Tick += OnDateRefreshTimerTick;
+            RefreshDormantDateStrings();
+
             _mediaService.MediaChanged += OnMediaChanged;
             _mediaService.TimelineUpdated += OnTimelineUpdated;
             _powerStateService.PowerStateChanged += OnPowerStateChanged;
@@ -109,6 +128,8 @@ namespace DynamicIslandMedia.ViewModels
             CollapseCommand = new RelayCommand(() => IsExpanded = false);
             ExpandCommand = new RelayCommand(() => IsExpanded = true);
             ToggleVisibilityCommand = new RelayCommand(() => IsMasterEnabled = !IsMasterEnabled);
+            LaunchYouTubeMusicCommand = new RelayCommand(LaunchYouTubeMusicApp);
+            LaunchYouTubeEdgeCommand = new RelayCommand(LaunchYouTubeInEdge);
 
             UpdatePresenceVisibility();
             SyncTimelineUpdatesEnabled();
@@ -122,6 +143,8 @@ namespace DynamicIslandMedia.ViewModels
         public ICommand CollapseCommand { get; }
         public ICommand ExpandCommand { get; }
         public ICommand ToggleVisibilityCommand { get; }
+        public ICommand LaunchYouTubeMusicCommand { get; }
+        public ICommand LaunchYouTubeEdgeCommand { get; }
 
         public AppSettings Settings => _settings;
 
@@ -162,12 +185,19 @@ namespace DynamicIslandMedia.ViewModels
                     _isExpanded = value;
                     CancelCollapseTimer();
                     SyncTimelineUpdatesEnabled();
-                    if (_isExpanded && !IsScrubbing)
+                    if (_isExpanded)
                     {
-                        OnPropertyChanged(nameof(ProgressRatio));
-                        OnPropertyChanged(nameof(ProgressPercent));
-                        OnPropertyChanged(nameof(PositionString));
-                        OnPropertyChanged(nameof(DurationString));
+                        if (_isDormant)
+                        {
+                            RefreshDormantDateStrings();
+                        }
+                        else if (!IsScrubbing)
+                        {
+                            OnPropertyChanged(nameof(ProgressRatio));
+                            OnPropertyChanged(nameof(ProgressPercent));
+                            OnPropertyChanged(nameof(PositionString));
+                            OnPropertyChanged(nameof(DurationString));
+                        }
                     }
                     OnPropertyChanged();
                 }
@@ -224,6 +254,80 @@ namespace DynamicIslandMedia.ViewModels
                     _isVisible = value;
                     OnPropertyChanged();
                     SyncTimelineUpdatesEnabled();
+                }
+            }
+        }
+
+        public bool IsDormant
+        {
+            get => _isDormant;
+            private set
+            {
+                if (_isDormant != value)
+                {
+                    _isDormant = value;
+                    if (_isDormant)
+                    {
+                        RefreshDormantDateStrings();
+                        _dateRefreshTimer.Start();
+                    }
+                    else
+                    {
+                        _dateRefreshTimer.Stop();
+                    }
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string DormantWeekdayText
+        {
+            get => _dormantWeekdayText;
+            private set
+            {
+                if (_dormantWeekdayText != value)
+                {
+                    _dormantWeekdayText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string DormantDateText
+        {
+            get => _dormantDateText;
+            private set
+            {
+                if (_dormantDateText != value)
+                {
+                    _dormantDateText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string DormantPromptHeadline
+        {
+            get => _dormantPromptHeadline;
+            private set
+            {
+                if (_dormantPromptHeadline != value)
+                {
+                    _dormantPromptHeadline = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string DormantPromptSubtitle
+        {
+            get => _dormantPromptSubtitle;
+            private set
+            {
+                if (_dormantPromptSubtitle != value)
+                {
+                    _dormantPromptSubtitle = value;
+                    OnPropertyChanged();
                 }
             }
         }
@@ -445,6 +549,21 @@ namespace DynamicIslandMedia.ViewModels
             }
         }
 
+        public bool ShowDateWhenIdle
+        {
+            get => _settings.ShowDateWhenIdle;
+            set
+            {
+                if (_settings.ShowDateWhenIdle != value)
+                {
+                    _settings.ShowDateWhenIdle = value;
+                    _settings.Save();
+                    OnPropertyChanged();
+                    UpdatePresenceVisibility();
+                }
+            }
+        }
+
         public bool IsOnBattery => _powerStateService.IsOnBattery;
         public string PowerSourceLabel => _powerStateService.PowerSourceLabel;
 
@@ -549,11 +668,12 @@ namespace DynamicIslandMedia.ViewModels
         public string DurationString => IsLiveStream ? "LIVE" : FormatTime(CurrentMedia.Duration);
 
         /// <summary>
-        /// Presence-based visibility logic with 15-second grace period:
+        /// Presence-based visibility logic with 15-second grace period into Dormant Monochrome Date:
         /// 1. When Master is OFF: Stays completely hidden. Cancels grace timer immediately.
-        /// 2. When Master is ON &amp; active media exists: Visible immediately. Cancels any ticking grace timer.
-        /// 3. When Master is ON &amp; active media stops: Keeps island visible and starts 15-second grace countdown.
-        ///    If no media session restarts within 15 seconds, automatically collapses and hides the island.
+        /// 2. When Master is ON &amp; active media exists: Colorful media pill immediately. Cancels grace timer &amp; wakes from dormant.
+        /// 3. When Master is ON &amp; active media stops: Keeps colorful "No media playing" pill for 15 seconds,
+        ///    then slowly drains into the monochrome Dormant Date pill instead of disappearing.
+        /// 4. When Master is ON on startup with no media: Starts directly in the monochrome Dormant Date pill.
         /// </summary>
         public void UpdatePresenceVisibility()
         {
@@ -561,18 +681,21 @@ namespace DynamicIslandMedia.ViewModels
             {
                 _noMediaGraceTimer.Stop();
                 if (IsExpanded) IsExpanded = false;
+                IsDormant = false;
                 IsVisible = false;
                 return;
             }
 
             if (HasMedia)
             {
+                _hasEverShownMedia = true;
                 _noMediaGraceTimer.Stop();
+                IsDormant = false;
                 IsVisible = true;
             }
             else
             {
-                if (IsVisible)
+                if (IsVisible && !IsDormant && _hasEverShownMedia)
                 {
                     if (!_noMediaGraceTimer.IsEnabled)
                     {
@@ -582,6 +705,17 @@ namespace DynamicIslandMedia.ViewModels
                 else
                 {
                     _noMediaGraceTimer.Stop();
+                    if (IsExpanded) IsExpanded = false;
+                    if (_settings.ShowDateWhenIdle)
+                    {
+                        IsDormant = true;
+                        IsVisible = true;
+                    }
+                    else
+                    {
+                        IsDormant = false;
+                        IsVisible = false;
+                    }
                 }
             }
         }
@@ -722,6 +856,7 @@ namespace DynamicIslandMedia.ViewModels
             PerformanceMode = PerformanceMode.Balanced;
             AutoEcoOnBattery = true;
             AutoExpandOnHover = true;
+            ShowDateWhenIdle = true;
             _settings.AutoHideWhenIdle = false;
             StartWithWindows = false;
 
@@ -785,7 +920,101 @@ namespace DynamicIslandMedia.ViewModels
             if (!HasMedia && _isMasterEnabled)
             {
                 if (IsExpanded) IsExpanded = false;
-                IsVisible = false;
+                if (_settings.ShowDateWhenIdle)
+                {
+                    IsDormant = true;
+                    IsVisible = true;
+                }
+                else
+                {
+                    IsDormant = false;
+                    IsVisible = false;
+                }
+            }
+        }
+
+        private void OnDateRefreshTimerTick(object? sender, EventArgs e)
+        {
+            RefreshDormantDateStrings();
+        }
+
+        private void RefreshDormantDateStrings()
+        {
+            DateTime now = DateTime.Now;
+            DormantWeekdayText = now.ToString("ddd", CultureInfo.InvariantCulture);
+            DormantDateText = now.ToString("dd MMM", CultureInfo.InvariantCulture);
+
+            int hour = now.Hour;
+            if (hour >= 5 && hour < 11)
+            {
+                DormantPromptHeadline = "Morning in monochrome.";
+                DormantPromptSubtitle = "Play something to wake the color.";
+            }
+            else if (hour >= 11 && hour < 14)
+            {
+                DormantPromptHeadline = "Noon without a soundtrack.";
+                DormantPromptSubtitle = "Drop a track to break the quiet.";
+            }
+            else if (hour >= 14 && hour < 18)
+            {
+                DormantPromptHeadline = "Afternoon fade.";
+                DormantPromptSubtitle = "A good track brings the tone back.";
+            }
+            else
+            {
+                DormantPromptHeadline = "Evening silence.";
+                DormantPromptSubtitle = "Queue a track and light it up.";
+            }
+        }
+
+        private void LaunchYouTubeMusicApp()
+        {
+            try
+            {
+                string shortcutPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    @"Microsoft\Windows\Start Menu\Programs\ytm-rs\ytm-rs.lnk");
+
+                if (File.Exists(shortcutPath))
+                {
+                    Process.Start(new ProcessStartInfo(shortcutPath) { UseShellExecute = true });
+                }
+                else
+                {
+                    LaunchUrlInEdge("https://music.youtube.com");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[MainViewModel] LaunchYouTubeMusicApp failed: {ex.Message}");
+            }
+
+            IsExpanded = false;
+        }
+
+        private void LaunchYouTubeInEdge()
+        {
+            LaunchUrlInEdge("https://www.youtube.com");
+            IsExpanded = false;
+        }
+
+        private static void LaunchUrlInEdge(string url)
+        {
+            try
+            {
+                // Passing the URL directly to msedge.exe opens a new tab inside the active Edge window
+                Process.Start(new ProcessStartInfo("msedge.exe", url) { UseShellExecute = true });
+            }
+            catch
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[MainViewModel] LaunchUrlInEdge fallback failed: {ex.Message}");
+                }
             }
         }
 
@@ -805,8 +1034,15 @@ namespace DynamicIslandMedia.ViewModels
             IsVolumeHudVisible = false;
         }
 
+        public void ActivateMediaSource()
+        {
+            if (!HasMedia) return;
+            _mediaSourceActivator.ActivateMediaSource(CurrentMedia);
+        }
+
         private void OnMediaChanged(object? sender, MediaPlaybackInfo info)
         {
+            _mediaSourceActivator.UpdateTrackHintAsync(info);
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 CurrentMedia = info;
@@ -874,11 +1110,13 @@ namespace DynamicIslandMedia.ViewModels
             _noMediaGraceTimer.Stop();
             _settingsSaveTimer.Stop();
             _volumeHudTimer.Stop();
+            _dateRefreshTimer.Stop();
 
             _collapseTimer.Tick -= OnCollapseTimerTick;
             _noMediaGraceTimer.Tick -= OnNoMediaGraceTimerTick;
             _settingsSaveTimer.Tick -= OnSettingsSaveTimerTick;
             _volumeHudTimer.Tick -= OnVolumeHudTimerTick;
+            _dateRefreshTimer.Tick -= OnDateRefreshTimerTick;
 
             _mediaService.MediaChanged -= OnMediaChanged;
             _mediaService.TimelineUpdated -= OnTimelineUpdated;

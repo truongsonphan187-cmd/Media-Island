@@ -666,6 +666,18 @@
 
                         <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
 
+                        <CheckBox Content="Show monochrome date when idle"
+                                  IsChecked="{Binding ShowDateWhenIdle, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+
+                        <TextBlock Text="Fades into a monochrome date pill after 15s without media instead of hiding."
+                                   Foreground="#9CA3AF"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Margin="2,5,2,0"/>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
+
                         <CheckBox Content="Launch on Windows startup"
                                   IsChecked="{Binding StartWithWindows, Mode=TwoWay}"
                                   Style="{StaticResource FluentToggleSwitchStyle}"/>

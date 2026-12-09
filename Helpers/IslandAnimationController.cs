@@ -33,6 +33,16 @@ namespace DynamicIslandMedia.Helpers
         public Border? BottomHoverBuffer { get; init; }
         public RectangleGeometry? IslandContentClip { get; init; }
         public FrameworkElement? CompactContentGrid { get; init; }
+        public FrameworkElement? IdlePillContent { get; init; }
+        public ScaleTransform? IdleContentScale { get; init; }
+        public FrameworkElement? DormantPillContent { get; init; }
+        public ScaleTransform? DormantContentScale { get; init; }
+        public SolidColorBrush? DormantWeekdayBrush { get; init; }
+        public SolidColorBrush? DormantDividerBrush { get; init; }
+        public SolidColorBrush? DormantDateBrush { get; init; }
+        public SolidColorBrush? DormantSurfaceBrush { get; init; }
+        public SolidColorBrush? DormantCardBorderBrush { get; init; }
+        public SolidColorBrush? DormantSleeveBrush { get; init; }
         public FrameworkElement? ExpandedContentGrid { get; init; }
         public ScaleTransform? CompactScale { get; init; }
         public TranslateTransform? CompactCenterTranslate { get; init; }
@@ -131,12 +141,15 @@ namespace DynamicIslandMedia.Helpers
         public const double SquigglyWavelength = 144.0;
         public const double BackWaveWavelength = 112.0;
 
-        private static readonly SolidColorBrush FloatingShellBrush = CreateFrozenBrush(Color.FromArgb(0xED, 0x0B, 0x0B, 0x10));
+        private static readonly Color ActiveShellColor = Color.FromArgb(0xED, 0x0B, 0x0B, 0x10);
+        private static readonly Color DormantDarkShellColor = Color.FromArgb(0xF0, 0x0A, 0x0A, 0x0A);
+        private static readonly Color DormantLightShellColor = Color.FromArgb(0xF2, 0xF5, 0xF5, 0xF7);
         private static readonly DropShadowEffect BalancedArtShadow = CreateFrozenShadow(10.0, 2.0, 0.35);
         private static readonly DropShadowEffect HighArtShadow = CreateFrozenShadow(14.0, 2.0, 0.45);
         private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
 
         private readonly IslandAnimationTargets _targets;
+        private readonly SolidColorBrush _shellFillBrush = new(ActiveShellColor);
         private ClockGroup? _waterClock;
         private int _waterClockFps;
 
@@ -148,8 +161,11 @@ namespace DynamicIslandMedia.Helpers
         private int _visibilityGeneration;
         private int _volumeHudGeneration;
         private int _seekWaveGeneration;
+        private int _dormantGeneration;
 
         private NotchEdge _notchEdge = NotchEdge.None;
+        private bool _isDormant;
+        private bool _isLightTheme;
         private double _currentLogicalWidth = WindowPositioningHelper.CompactMediaWidth;
         private double _currentLogicalHeight = WindowPositioningHelper.CompactHeight;
         private double _currentLogicalRadius = 16.0;
@@ -173,6 +189,7 @@ namespace DynamicIslandMedia.Helpers
         private bool _morphExpandDownwards;
         private bool _isRetargeting;
         private double _morphTargetCompactWidth;
+        private double _morphTargetCompactHeight = WindowPositioningHelper.CompactHeight;
 
         private double _startWidth;
         private double _startHeight;
@@ -208,10 +225,19 @@ namespace DynamicIslandMedia.Helpers
         {
             _targets = targets ?? throw new ArgumentNullException(nameof(targets));
 
-            if (targets.IslandBorder is { } border && targets.ExpandedBackground is { } background)
+            if (targets.IslandBorder is { } border)
             {
-                background.Width = WindowPositioningHelper.ExpandedWidth + BackgroundHorizontalBleed;
-                background.Height = WindowPositioningHelper.ExpandedHeight + BackgroundOvershootBleed;
+                border.Background = _shellFillBrush;
+                if (targets.ExpandedBackground is { } background)
+                {
+                    background.Width = WindowPositioningHelper.ExpandedWidth + BackgroundHorizontalBleed;
+                    background.Height = WindowPositioningHelper.ExpandedHeight + BackgroundOvershootBleed;
+                }
+            }
+
+            if (targets.NotchShellFillPath is { } notchFill)
+            {
+                notchFill.Fill = _shellFillBrush;
             }
         }
 
@@ -219,8 +245,21 @@ namespace DynamicIslandMedia.Helpers
         {
             if (_notchEdge == edge) return;
             _notchEdge = edge;
+
+            if (!_isMorphing && !_lastIsExpanded)
+            {
+                _currentLogicalHeight = ResolveCompactHeight(_lastHasMedia, _isDormant, edge);
+            }
+
             SetIslandShape(_currentLogicalWidth, _currentLogicalHeight, _currentLogicalRadius);
         }
+
+        private bool _lastHasMedia = true;
+
+        private static double ResolveCompactHeight(bool hasMedia, bool isDormant, NotchEdge edge) =>
+            !hasMedia && isDormant && edge != NotchEdge.None
+                ? WindowPositioningHelper.CompactDormantNotchHeight
+                : WindowPositioningHelper.CompactHeight;
 
         ~IslandAnimationController()
         {
@@ -463,13 +502,17 @@ namespace DynamicIslandMedia.Helpers
             StartMorphLoop();
         }
 
-        public void AnimateCompactWidth(bool isExpanded, bool hasMedia)
+        public void AnimateCompactWidth(bool isExpanded, bool hasMedia, bool isDormant = false, bool slowDormantGlide = false)
         {
+            _lastHasMedia = hasMedia;
             if (isExpanded || _targets.IslandBorder == null) return;
 
             double targetWidth = hasMedia
                 ? WindowPositioningHelper.CompactMediaWidth
-                : WindowPositioningHelper.CompactIdleWidth;
+                : (isDormant
+                    ? WindowPositioningHelper.CompactDormantWidth
+                    : WindowPositioningHelper.CompactIdleWidth);
+            double targetHeight = ResolveCompactHeight(hasMedia, isDormant, _notchEdge);
 
             if (_isMorphing && _morphKind == MorphKind.Collapse)
             {
@@ -478,21 +521,394 @@ namespace DynamicIslandMedia.Helpers
             }
 
             if (_morphKind == MorphKind.Expand ||
-                (_morphKind == MorphKind.CompactWidth && _morphTargetCompactWidth == targetWidth))
+                (_morphKind == MorphKind.CompactWidth &&
+                 Math.Abs(_morphTargetCompactWidth - targetWidth) < 0.1 &&
+                 Math.Abs(_morphTargetCompactHeight - targetHeight) < 0.1))
             {
                 return;
             }
 
             _startWidth = _currentLogicalWidth > 0.0 ? _currentLogicalWidth : targetWidth;
-            if (Math.Abs(_startWidth - targetWidth) < 0.1 && !_isMorphing) return;
+            _startHeight = _currentLogicalHeight > 0.0 ? _currentLogicalHeight : targetHeight;
+            if (Math.Abs(_startWidth - targetWidth) < 0.1 &&
+                Math.Abs(_startHeight - targetHeight) < 0.1 &&
+                !_isMorphing)
+            {
+                return;
+            }
 
             _morphTargetCompactWidth = targetWidth;
+            _morphTargetCompactHeight = targetHeight;
             _morphKind = MorphKind.CompactWidth;
-            _morphDurationMs = 340.0;
+            _morphDurationMs = slowDormantGlide ? 1900.0 : 340.0;
             _morphDamping = 1.0;
-            _morphOmega = 6.5;
+            _morphOmega = slowDormantGlide ? 3.6 : 6.5;
 
             StartMorphLoop();
+        }
+
+        public void SetCompactWidthImmediate(bool hasMedia, bool isDormant)
+        {
+            _lastHasMedia = hasMedia;
+            double targetWidth = hasMedia
+                ? WindowPositioningHelper.CompactMediaWidth
+                : (isDormant
+                    ? WindowPositioningHelper.CompactDormantWidth
+                    : WindowPositioningHelper.CompactIdleWidth);
+            double targetHeight = ResolveCompactHeight(hasMedia, isDormant, _notchEdge);
+            SetIslandShape(targetWidth, targetHeight, 16.0);
+        }
+
+        public void SetCompactPresenceState(bool hasMedia, bool isDormant, bool isLightTheme, bool animate)
+        {
+            _lastHasMedia = hasMedia;
+            bool enteringDormant = !hasMedia && isDormant;
+            bool wasDormant = _isDormant;
+            _isDormant = enteringDormant;
+            _isLightTheme = isLightTheme;
+            int gen = ++_dormantGeneration;
+
+            FrameworkElement? idleContent = _targets.IdlePillContent;
+            FrameworkElement? dormantContent = _targets.DormantPillContent;
+            Border? compactBg = _targets.CompactAmbientBackground;
+
+            ApplyDormantTypographyColors(isLightTheme, durationMs: animate && enteringDormant && wasDormant ? 450 : 0);
+
+            if (hasMedia)
+            {
+                // Active media: collapse both idle and dormant layers and swiftly restore vibrant color
+                if (idleContent != null)
+                {
+                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    idleContent.Opacity = 0.0;
+                    idleContent.Visibility = Visibility.Collapsed;
+                }
+                if (dormantContent != null)
+                {
+                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    dormantContent.Opacity = 0.0;
+                    dormantContent.Visibility = Visibility.Collapsed;
+                }
+
+                int wakeMs = animate && wasDormant ? 580 : 0;
+                RestoreVibrantPillColors(wakeMs);
+                return;
+            }
+
+            if (!enteringDormant)
+            {
+                // Stage 2: Colorful "No media playing" 15-second grace period
+                if (dormantContent != null)
+                {
+                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    dormantContent.Opacity = 0.0;
+                    dormantContent.Visibility = Visibility.Collapsed;
+                }
+                if (idleContent != null)
+                {
+                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    idleContent.Visibility = Visibility.Visible;
+                    if (_targets.IdleContentScale != null)
+                    {
+                        _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        _targets.IdleContentScale.ScaleX = 1.0;
+                        _targets.IdleContentScale.ScaleY = 1.0;
+                    }
+                    if (animate)
+                    {
+                        var fadeIn = new DoubleAnimation(idleContent.Opacity, 1.0, TimeSpan.FromMilliseconds(260))
+                        {
+                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                        };
+                        Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
+                        idleContent.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+                    }
+                    else
+                    {
+                        idleContent.Opacity = 1.0;
+                    }
+                }
+
+                RestoreVibrantPillColors(animate && wasDormant ? 480 : 0);
+                return;
+            }
+
+            // Stage 3: Dormant Monochrome Editorial Date
+            // Text transition stays unchanged; color fades smoothly in one continuous 4.0s curve straight into black/white
+            int drainMs = animate ? 4000 : 0;
+            ApplyMonochromeShellColors(isLightTheme, drainMs);
+
+            if (!animate)
+            {
+                if (idleContent != null)
+                {
+                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    idleContent.Opacity = 0.0;
+                    idleContent.Visibility = Visibility.Collapsed;
+                }
+                if (compactBg != null)
+                {
+                    compactBg.BeginAnimation(UIElement.OpacityProperty, null);
+                    compactBg.Opacity = 0.0;
+                    compactBg.Visibility = Visibility.Hidden;
+                }
+                if (dormantContent != null)
+                {
+                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
+                    dormantContent.Visibility = Visibility.Visible;
+                    dormantContent.Opacity = 1.0;
+                    if (_targets.DormantContentScale != null)
+                    {
+                        _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        _targets.DormantContentScale.ScaleX = 1.0;
+                        _targets.DormantContentScale.ScaleY = 1.0;
+                    }
+                }
+                return;
+            }
+
+            var sineInOut = new SineEase { EasingMode = EasingMode.EaseInOut };
+            var sineOut = new SineEase { EasingMode = EasingMode.EaseOut };
+
+            // Single continuous 4.0s fade of CompactAmbientBackground.Opacity straight into the shell
+            // (leaving CompactColorStop hues pure so there is zero double-fade and zero muddy gray step)
+            if (compactBg != null)
+            {
+                var bgOut = new DoubleAnimation(compactBg.Opacity, 0.0, TimeSpan.FromMilliseconds(drainMs))
+                {
+                    EasingFunction = sineInOut
+                };
+                Timeline.SetDesiredFrameRate(bgOut, _morphFps);
+                bgOut.Completed += (_, _) =>
+                {
+                    if (gen == _dormantGeneration && _isDormant && compactBg != null)
+                    {
+                        compactBg.Visibility = Visibility.Hidden;
+                    }
+                };
+                compactBg.BeginAnimation(UIElement.OpacityProperty, bgOut);
+            }
+
+            // Gently fade "No media playing" out over 0..650ms
+            if (idleContent != null && idleContent.Visibility == Visibility.Visible)
+            {
+                var idleOut = new DoubleAnimation(idleContent.Opacity, 0.0, TimeSpan.FromMilliseconds(650))
+                {
+                    EasingFunction = sineInOut
+                };
+                Timeline.SetDesiredFrameRate(idleOut, _morphFps);
+                idleOut.Completed += (_, _) =>
+                {
+                    if (gen == _dormantGeneration && _isDormant && idleContent != null)
+                    {
+                        idleContent.Visibility = Visibility.Collapsed;
+                        idleContent.BeginAnimation(UIElement.OpacityProperty, null);
+                        idleContent.Opacity = 0.0;
+                    }
+                };
+                idleContent.BeginAnimation(UIElement.OpacityProperty, idleOut);
+
+                if (_targets.IdleContentScale != null)
+                {
+                    var sx = new DoubleAnimation(1.0, 0.92, TimeSpan.FromMilliseconds(650)) { EasingFunction = sineInOut };
+                    var sy = new DoubleAnimation(1.0, 0.92, TimeSpan.FromMilliseconds(650)) { EasingFunction = sineInOut };
+                    Timeline.SetDesiredFrameRate(sx, _morphFps);
+                    Timeline.SetDesiredFrameRate(sy, _morphFps);
+                    _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                    _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                }
+            }
+
+            // Settle editorial date smoothly by 1.5s (580..1500ms) well before the 4.0s color fade finishes
+            if (dormantContent != null)
+            {
+                dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
+                dormantContent.Opacity = 0.0;
+                dormantContent.Visibility = Visibility.Visible;
+
+                var dateIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(920))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(580),
+                    EasingFunction = sineOut
+                };
+                Timeline.SetDesiredFrameRate(dateIn, _morphFps);
+                dormantContent.BeginAnimation(UIElement.OpacityProperty, dateIn);
+
+                if (_targets.DormantContentScale != null)
+                {
+                    _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _targets.DormantContentScale.ScaleX = 0.94;
+                    _targets.DormantContentScale.ScaleY = 0.94;
+
+                    var sx = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(920))
+                    {
+                        BeginTime = TimeSpan.FromMilliseconds(580),
+                        EasingFunction = sineOut
+                    };
+                    var sy = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(920))
+                    {
+                        BeginTime = TimeSpan.FromMilliseconds(580),
+                        EasingFunction = sineOut
+                    };
+                    Timeline.SetDesiredFrameRate(sx, _morphFps);
+                    Timeline.SetDesiredFrameRate(sy, _morphFps);
+                    _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                    _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                }
+            }
+        }
+
+        public void UpdateDormantTheme(bool isLightTheme, bool animate)
+        {
+            _isLightTheme = isLightTheme;
+            int durMs = animate ? 450 : 0;
+            ApplyDormantTypographyColors(isLightTheme, durMs);
+
+            if (_isDormant)
+            {
+                ApplyMonochromeShellColors(isLightTheme, durMs);
+            }
+        }
+
+        private void ApplyMonochromeShellColors(bool isLightTheme, int durationMs)
+        {
+            Color shellTarget = isLightTheme ? DormantLightShellColor : DormantDarkShellColor;
+            Color b1 = isLightTheme ? Color.FromArgb(0x28, 0x00, 0x00, 0x00) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
+            Color bMid = isLightTheme ? Color.FromArgb(0x12, 0x00, 0x00, 0x00) : Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF);
+            Color b2 = isLightTheme ? Color.FromArgb(0x1E, 0x00, 0x00, 0x00) : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF);
+
+            if (durationMs <= 0)
+            {
+                SetBrushColorImmediate(_shellFillBrush, shellTarget);
+                SetStopColorImmediate(_targets.IslandBorderStop1, b1);
+                SetStopColorImmediate(_targets.IslandBorderStopMid, bMid);
+                SetStopColorImmediate(_targets.IslandBorderStop2, b2);
+                return;
+            }
+
+            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+            TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
+
+            AnimateBrushColor(_shellFillBrush, shellTarget, dur, ease, _morphFps);
+            AnimateStopColor(_targets.IslandBorderStop1, b1, dur, ease, _morphFps);
+            AnimateStopColor(_targets.IslandBorderStopMid, bMid, dur, ease, _morphFps);
+            AnimateStopColor(_targets.IslandBorderStop2, b2, dur, ease, _morphFps);
+        }
+
+        private void ApplyDormantTypographyColors(bool isLightTheme, int durationMs)
+        {
+            Color weekdayColor = isLightTheme ? Color.FromRgb(0x66, 0x66, 0x66) : Color.FromRgb(0x8A, 0x8A, 0x8A);
+            Color dividerColor = isLightTheme ? Color.FromArgb(0x2E, 0x00, 0x00, 0x00) : Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF);
+            Color dateColor = isLightTheme ? Color.FromRgb(0x14, 0x14, 0x14) : Color.FromRgb(0xF0, 0xF0, 0xF0);
+            Color surfaceColor = isLightTheme ? Color.FromArgb(0x0E, 0x00, 0x00, 0x00) : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
+            Color cardBorderColor = isLightTheme ? Color.FromArgb(0x1E, 0x00, 0x00, 0x00) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+            Color sleeveColor = isLightTheme ? Color.FromRgb(0xFF, 0xFF, 0xFF) : Color.FromRgb(0x1C, 0x1C, 0x21);
+
+            if (durationMs <= 0)
+            {
+                SetBrushColorImmediate(_targets.DormantWeekdayBrush, weekdayColor);
+                SetBrushColorImmediate(_targets.DormantDividerBrush, dividerColor);
+                SetBrushColorImmediate(_targets.DormantDateBrush, dateColor);
+                SetBrushColorImmediate(_targets.DormantSurfaceBrush, surfaceColor);
+                SetBrushColorImmediate(_targets.DormantCardBorderBrush, cardBorderColor);
+                SetBrushColorImmediate(_targets.DormantSleeveBrush, sleeveColor);
+                return;
+            }
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
+            AnimateBrushColor(_targets.DormantWeekdayBrush, weekdayColor, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.DormantDividerBrush, dividerColor, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.DormantDateBrush, dateColor, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.DormantSurfaceBrush, surfaceColor, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.DormantCardBorderBrush, cardBorderColor, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.DormantSleeveBrush, sleeveColor, dur, ease, _morphFps);
+        }
+
+        private void RestoreVibrantPillColors(int durationMs)
+        {
+            if (_targets.CompactAmbientBackground is { } compactBg)
+            {
+                compactBg.Visibility = Visibility.Visible;
+                if (durationMs <= 0)
+                {
+                    compactBg.BeginAnimation(UIElement.OpacityProperty, null);
+                    compactBg.Opacity = 1.0;
+                }
+                else
+                {
+                    var bgIn = new DoubleAnimation(compactBg.Opacity, 1.0, TimeSpan.FromMilliseconds(durationMs))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    };
+                    Timeline.SetDesiredFrameRate(bgIn, _morphFps);
+                    compactBg.BeginAnimation(UIElement.OpacityProperty, bgIn);
+                }
+            }
+
+            if (durationMs <= 0)
+            {
+                SetBrushColorImmediate(_shellFillBrush, ActiveShellColor);
+            }
+            else
+            {
+                AnimateBrushColor(
+                    _shellFillBrush,
+                    ActiveShellColor,
+                    TimeSpan.FromMilliseconds(durationMs),
+                    new CubicEase { EasingMode = EasingMode.EaseOut },
+                    _morphFps);
+            }
+
+            if (_targets.ExpandedBackground is { } expBg && _lastIsExpanded)
+            {
+                expBg.Visibility = Visibility.Visible;
+                if (durationMs <= 0)
+                {
+                    expBg.BeginAnimation(UIElement.OpacityProperty, null);
+                    expBg.Opacity = 1.0;
+                }
+                else
+                {
+                    var expIn = new DoubleAnimation(expBg.Opacity, 1.0, TimeSpan.FromMilliseconds(durationMs))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    };
+                    Timeline.SetDesiredFrameRate(expIn, _morphFps);
+                    expBg.BeginAnimation(UIElement.OpacityProperty, expIn);
+                }
+            }
+
+            if (_hasAmbientColors)
+            {
+                Color c1 = _lastColor1;
+                Color c2 = _lastColor2;
+                _hasAmbientColors = false;
+                UpdateAmbientColors(c1, c2, durationMs);
+            }
+        }
+
+        private static void SetBrushColorImmediate(SolidColorBrush? brush, Color color)
+        {
+            if (brush == null || brush.IsFrozen) return;
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            brush.Color = color;
+        }
+
+        private static void AnimateBrushColor(
+            SolidColorBrush? brush,
+            Color color,
+            TimeSpan duration,
+            IEasingFunction easing,
+            int fps)
+        {
+            if (brush == null || brush.IsFrozen) return;
+            var anim = new ColorAnimation(color, duration) { EasingFunction = easing };
+            Timeline.SetDesiredFrameRate(anim, fps);
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
         }
 
         public void UpdateAmbientColors(Color c1, Color c2, int durationMs)
@@ -578,13 +994,16 @@ namespace DynamicIslandMedia.Helpers
 
             if (effectiveDurationMs <= 0)
             {
-                SetStopColorImmediate(_targets.CompactColorStop1, compact1);
-                SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
-                SetStopColorImmediate(_targets.CompactColorStop2, compact2);
+                if (!_isDormant)
+                {
+                    SetStopColorImmediate(_targets.CompactColorStop1, compact1);
+                    SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
+                    SetStopColorImmediate(_targets.CompactColorStop2, compact2);
 
-                SetStopColorImmediate(_targets.IslandBorderStop1, border1);
-                SetStopColorImmediate(_targets.IslandBorderStopMid, borderMid);
-                SetStopColorImmediate(_targets.IslandBorderStop2, border2);
+                    SetStopColorImmediate(_targets.IslandBorderStop1, border1);
+                    SetStopColorImmediate(_targets.IslandBorderStopMid, borderMid);
+                    SetStopColorImmediate(_targets.IslandBorderStop2, border2);
+                }
 
                 SetStopColorImmediate(_targets.SeekFillStop1, seekFill1);
                 SetStopColorImmediate(_targets.SeekFillStop2, seekFill2);
@@ -639,23 +1058,26 @@ namespace DynamicIslandMedia.Helpers
             TimeSpan dur = TimeSpan.FromMilliseconds(effectiveDurationMs);
             int waterColorFps = _waterFps > 0 ? _waterFps : _morphFps;
 
-            bool compactVisible = _targets.CompactAmbientBackground is { Visibility: Visibility.Visible } cbg && cbg.Opacity > 0.01;
-            if (compactVisible)
+            if (!_isDormant)
             {
-                AnimateStopColor(_targets.CompactColorStop1, compact1, dur, ease, _morphFps);
-                AnimateStopColor(_targets.CompactColorStopMid, compactMid, dur, ease, _morphFps);
-                AnimateStopColor(_targets.CompactColorStop2, compact2, dur, ease, _morphFps);
-            }
-            else
-            {
-                SetStopColorImmediate(_targets.CompactColorStop1, compact1);
-                SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
-                SetStopColorImmediate(_targets.CompactColorStop2, compact2);
-            }
+                bool compactVisible = _targets.CompactAmbientBackground is { Visibility: Visibility.Visible } cbg && cbg.Opacity > 0.01;
+                if (compactVisible)
+                {
+                    AnimateStopColor(_targets.CompactColorStop1, compact1, dur, ease, _morphFps);
+                    AnimateStopColor(_targets.CompactColorStopMid, compactMid, dur, ease, _morphFps);
+                    AnimateStopColor(_targets.CompactColorStop2, compact2, dur, ease, _morphFps);
+                }
+                else
+                {
+                    SetStopColorImmediate(_targets.CompactColorStop1, compact1);
+                    SetStopColorImmediate(_targets.CompactColorStopMid, compactMid);
+                    SetStopColorImmediate(_targets.CompactColorStop2, compact2);
+                }
 
-            AnimateStopColor(_targets.IslandBorderStop1, border1, dur, ease, _morphFps);
-            AnimateStopColor(_targets.IslandBorderStopMid, borderMid, dur, ease, _morphFps);
-            AnimateStopColor(_targets.IslandBorderStop2, border2, dur, ease, _morphFps);
+                AnimateStopColor(_targets.IslandBorderStop1, border1, dur, ease, _morphFps);
+                AnimateStopColor(_targets.IslandBorderStopMid, borderMid, dur, ease, _morphFps);
+                AnimateStopColor(_targets.IslandBorderStop2, border2, dur, ease, _morphFps);
+            }
 
             bool volumeHudVisible = _targets.VolumeHudBorder is { Visibility: Visibility.Visible } vhud && vhud.Opacity > 0.01;
             if (volumeHudVisible)
@@ -777,7 +1199,7 @@ namespace DynamicIslandMedia.Helpers
 
             bool activeVisible = isVisible && !isHiddenByFullscreen;
             bool shouldRunWaves = activeVisible && !isExpanded && isPlaying && !_isMorphing;
-            bool shouldRunWater = activeVisible && _performanceMode != PerformanceMode.Eco &&
+            bool shouldRunWater = activeVisible && !_isDormant && _performanceMode != PerformanceMode.Eco &&
                 (isExpanded || (_isMorphing && _morphKind == MorphKind.Expand));
 
             if (shouldRunWaves)
@@ -1027,8 +1449,9 @@ namespace DynamicIslandMedia.Helpers
 
                     if (expandedBackground != null)
                     {
+                        double targetExpBg = _isDormant ? 0.0 : 1.0;
                         double pExpBg = CubicOut(SegmentProgress(elapsedMs, 0.0, 360.0));
-                        expandedBackground.Opacity = Lerp(_startExpandedBackgroundOpacity, 1.0, pExpBg);
+                        expandedBackground.Opacity = Lerp(_startExpandedBackgroundOpacity, targetExpBg, pExpBg);
                     }
 
                     if (compactGrid != null)
@@ -1072,15 +1495,17 @@ namespace DynamicIslandMedia.Helpers
 
                 case MorphKind.Collapse:
                 {
+                    double targetCompactH = ResolveCompactHeight(_lastHasMedia, _isDormant, _notchEdge);
                     SetIslandShape(
                         Lerp(_startWidth, _morphTargetCompactWidth, s),
-                        Lerp(_startHeight, WindowPositioningHelper.CompactHeight, s),
+                        Lerp(_startHeight, targetCompactH, s),
                         Lerp(_startOuterRadius, 16.0, s));
 
                     double compactBgProgress = CubicOut(SegmentProgress(elapsedMs, 80.0, 360.0));
                     if (compactBg != null)
                     {
-                        compactBg.Opacity = Lerp(_startCompactBgOpacity, 1.0, compactBgProgress);
+                        double targetCompactBg = _isDormant ? 0.0 : 1.0;
+                        compactBg.Opacity = Lerp(_startCompactBgOpacity, targetCompactBg, compactBgProgress);
                     }
 
                     double expandedBgProgress = CubicOut(SegmentProgress(elapsedMs, 0.0, 260.0));
@@ -1137,7 +1562,10 @@ namespace DynamicIslandMedia.Helpers
                 }
 
                 case MorphKind.CompactWidth:
-                    SetIslandShape(Lerp(_startWidth, _morphTargetCompactWidth, s), WindowPositioningHelper.CompactHeight, 16.0);
+                    SetIslandShape(
+                        Lerp(_startWidth, _morphTargetCompactWidth, s),
+                        Lerp(_startHeight, _morphTargetCompactHeight, s),
+                        16.0);
                     break;
             }
         }
@@ -1190,6 +1618,7 @@ namespace DynamicIslandMedia.Helpers
 
                 if (_targets.NotchShellFillPath is { } fillPath)
                 {
+                    fillPath.Fill = _shellFillBrush;
                     fillPath.Data = fillGeometry;
                     fillPath.Visibility = Visibility.Visible;
                 }
@@ -1214,7 +1643,7 @@ namespace DynamicIslandMedia.Helpers
             {
                 border.Width = clampedWidth;
                 border.Height = clampedHeight;
-                border.Background = FloatingShellBrush;
+                border.Background = _shellFillBrush;
                 border.BorderThickness = new Thickness(1);
                 border.CornerRadius = new CornerRadius(clampedRadius);
 
@@ -1404,8 +1833,8 @@ namespace DynamicIslandMedia.Helpers
 
                     if (expandedBackground != null)
                     {
-                        expandedBackground.Visibility = Visibility.Visible;
-                        expandedBackground.Opacity = 1.0;
+                        expandedBackground.Visibility = _isDormant ? Visibility.Hidden : Visibility.Visible;
+                        expandedBackground.Opacity = _isDormant ? 0.0 : 1.0;
                     }
 
                     if (compactGrid != null)
@@ -1433,12 +1862,15 @@ namespace DynamicIslandMedia.Helpers
                     break;
 
                 case MorphKind.Collapse:
-                    SetIslandShape(_morphTargetCompactWidth, WindowPositioningHelper.CompactHeight, 16.0);
+                    SetIslandShape(
+                        _morphTargetCompactWidth,
+                        ResolveCompactHeight(_lastHasMedia, _isDormant, _notchEdge),
+                        16.0);
 
                     if (compactBg != null)
                     {
-                        compactBg.Visibility = Visibility.Visible;
-                        compactBg.Opacity = 1.0;
+                        compactBg.Visibility = _isDormant ? Visibility.Hidden : Visibility.Visible;
+                        compactBg.Opacity = _isDormant ? 0.0 : 1.0;
                     }
 
                     if (compactGrid != null)
@@ -1470,7 +1902,7 @@ namespace DynamicIslandMedia.Helpers
                     break;
 
                 case MorphKind.CompactWidth:
-                    SetIslandShape(_morphTargetCompactWidth, WindowPositioningHelper.CompactHeight, 16.0);
+                    SetIslandShape(_morphTargetCompactWidth, _morphTargetCompactHeight, 16.0);
                     break;
             }
 

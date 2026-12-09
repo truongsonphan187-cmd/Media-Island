@@ -412,6 +412,82 @@
 					</Setter.Value>
 				</Setter>
 			</Style>
+			<!-- Monochrome Dormant Action Pill Button -->
+			<Style TargetType="{x:Type Button}" x:Key="DormantActionButtonStyle">
+				<Setter Property="BorderThickness" Value="1" />
+				<Setter Property="Padding" Value="11,5.5" />
+				<Setter Property="Focusable" Value="False" />
+				<Setter Property="Cursor" Value="Hand" />
+				<Setter Property="Template">
+					<Setter.Value>
+						<ControlTemplate TargetType="{x:Type Button}">
+							<Grid RenderTransformOrigin="0.5,0.5">
+								<Grid.RenderTransform>
+									<TransformGroup>
+										<ScaleTransform x:Name="HoverScale" ScaleX="1.0" ScaleY="1.0" />
+										<ScaleTransform x:Name="PressScale" ScaleX="1.0" ScaleY="1.0" />
+									</TransformGroup>
+								</Grid.RenderTransform>
+								<Border
+									x:Name="PillBg"
+									CornerRadius="13"
+									Background="{TemplateBinding Background}"
+									BorderBrush="{TemplateBinding BorderBrush}"
+									BorderThickness="{TemplateBinding BorderThickness}"
+									Padding="{TemplateBinding Padding}">
+									<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+								</Border>
+							</Grid>
+							<ControlTemplate.Triggers>
+								<Trigger Property="UIElement.IsMouseOver" Value="True">
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.04" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.04" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+								<Trigger Property="IsPressed" Value="True">
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.94" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.94" Duration="0:0:0.07" />
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.12" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.12" />
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+							</ControlTemplate.Triggers>
+						</ControlTemplate>
+					</Setter.Value>
+				</Setter>
+			</Style>
 		</ResourceDictionary>
 	</FrameworkElement.Resources>
 
@@ -682,22 +758,19 @@
 							</StackPanel>
 						</Grid>
 
-						<!-- Idle / No Media Pill Layout (fits 168x32 symmetrically with zero clipping) -->
+						<!-- Idle / No Media Pill Layout (fits 168x32 symmetrically, animated by controller into Dormant Date) -->
 						<Grid
+							Name="IdlePillContent"
 							Width="166"
 							Height="30"
 							HorizontalAlignment="Center"
-							VerticalAlignment="Center">
-							<Grid.Style>
-								<Style TargetType="{x:Type Grid}">
-									<Setter Property="Visibility" Value="Collapsed" />
-									<Style.Triggers>
-										<DataTrigger Binding="{Binding HasMedia}" Value="False">
-											<Setter Property="Visibility" Value="Visible" />
-										</DataTrigger>
-									</Style.Triggers>
-								</Style>
-							</Grid.Style>
+							VerticalAlignment="Center"
+							Opacity="0.0"
+							Visibility="Collapsed"
+							RenderTransformOrigin="0.5,0.5">
+							<Grid.RenderTransform>
+								<ScaleTransform x:Name="IdleContentScale" ScaleX="1.0" ScaleY="1.0" />
+							</Grid.RenderTransform>
 							<StackPanel
 								Orientation="Horizontal"
 								HorizontalAlignment="Center"
@@ -742,6 +815,59 @@
 								</StackPanel>
 							</StackPanel>
 						</Grid>
+
+						<!-- Dormant Monochrome Editorial Date Pill (0 icons, Sitka Display editorial serif + 1px center hairline) -->
+						<Grid
+							Name="DormantPillContent"
+							Width="166"
+							Height="30"
+							HorizontalAlignment="Center"
+							VerticalAlignment="Center"
+							Opacity="0.0"
+							Visibility="Collapsed"
+							RenderTransformOrigin="0.5,0.5">
+							<Grid.RenderTransform>
+								<ScaleTransform x:Name="DormantContentScale" ScaleX="0.94" ScaleY="0.94" />
+							</Grid.RenderTransform>
+							<StackPanel
+								Orientation="Horizontal"
+								HorizontalAlignment="Center"
+								VerticalAlignment="Center">
+								<TextBlock
+									Text="{Binding DormantWeekdayText}"
+									FontFamily="Sitka Display"
+									FontStyle="Italic"
+									FontSize="13.8"
+									VerticalAlignment="Center"
+									Margin="0,0,0,0.5">
+									<TextBlock.Foreground>
+										<SolidColorBrush x:Name="DormantWeekdayBrush" Color="#8A8A8A" />
+									</TextBlock.Foreground>
+								</TextBlock>
+								<Border
+									Width="1"
+									Height="12.5"
+									CornerRadius="0.5"
+									Margin="10,0,10,0"
+									VerticalAlignment="Center">
+									<Border.Background>
+										<SolidColorBrush x:Name="DormantDividerBrush" Color="#38FFFFFF" />
+									</Border.Background>
+								</Border>
+								<TextBlock
+									Text="{Binding DormantDateText}"
+									FontFamily="Sitka Display"
+									FontWeight="SemiBold"
+									Typography.NumeralStyle="Lining"
+									FontSize="13.8"
+									VerticalAlignment="Center"
+									Margin="0,0,0,0.5">
+									<TextBlock.Foreground>
+										<SolidColorBrush x:Name="DormantDateBrush" Color="#ECECEC" />
+									</TextBlock.Foreground>
+								</TextBlock>
+							</StackPanel>
+						</Grid>
 					</Grid>
 
 					<!-- Expanded Card Content -->
@@ -762,6 +888,19 @@
 								<TranslateTransform x:Name="ExpandedCenterTranslate" X="13" Y="10" />
 							</TransformGroup>
 						</Grid.RenderTransform>
+
+						<!-- Active Media Expanded Card (visible when not Dormant) -->
+						<Grid Name="MediaExpandedGrid">
+							<Grid.Style>
+								<Style TargetType="{x:Type Grid}">
+									<Setter Property="Visibility" Value="Visible" />
+									<Style.Triggers>
+										<DataTrigger Binding="{Binding IsDormant}" Value="True">
+											<Setter Property="Visibility" Value="Collapsed" />
+										</DataTrigger>
+									</Style.Triggers>
+								</Style>
+							</Grid.Style>
 						<Grid.RowDefinitions>
 							<RowDefinition Height="Auto" />
 							<RowDefinition Height="*" />
@@ -869,7 +1008,16 @@
 								BorderBrush="#2CFFFFFF"
 								BorderThickness="1"
 								VerticalAlignment="Center"
-								Margin="0,0,12,0">
+								Margin="0,0,12,0"
+								Cursor="Hand"
+								ToolTip="Jump to playing app / tab"
+								RenderTransformOrigin="0.5,0.5"
+								MouseEnter="AlbumArtBorder_MouseEnter"
+								MouseLeave="AlbumArtBorder_MouseLeave"
+								MouseLeftButtonDown="AlbumArtBorder_MouseLeftButtonDown">
+								<Border.RenderTransform>
+									<ScaleTransform x:Name="AlbumArtClickScale" ScaleX="1.0" ScaleY="1.0" />
+								</Border.RenderTransform>
 								<Border.CacheMode>
 									<BitmapCache EnableClearType="False" RenderAtScale="2" SnapsToDevicePixels="False" />
 								</Border.CacheMode>
@@ -1433,6 +1581,330 @@
 										</StackPanel>
 									</Border>
 								</Grid>
+							</Grid>
+						</Grid>
+						</Grid>
+
+						<!-- Dormant Monochrome "Bring Color Back" Expanded Card (visible when IsDormant == True) -->
+						<Grid Name="DormantExpandedGrid">
+							<Grid.Style>
+								<Style TargetType="{x:Type Grid}">
+									<Setter Property="Visibility" Value="Collapsed" />
+									<Style.Triggers>
+										<DataTrigger Binding="{Binding IsDormant}" Value="True">
+											<Setter Property="Visibility" Value="Visible" />
+										</DataTrigger>
+									</Style.Triggers>
+								</Style>
+							</Grid.Style>
+							<Grid.RowDefinitions>
+								<RowDefinition Height="Auto" />
+								<RowDefinition Height="*" />
+							</Grid.RowDefinitions>
+
+							<!-- Top Row: Monochrome Date Badge & Action Icons -->
+							<Grid Grid.Row="0" Margin="0,0,0,6" VerticalAlignment="Top">
+								<Border
+									HorizontalAlignment="Left"
+									VerticalAlignment="Center"
+									BorderThickness="1"
+									CornerRadius="10"
+									Padding="9,3">
+									<Border.Background>
+										<SolidColorBrush x:Name="DormantSurfaceBrush" Color="#14FFFFFF" />
+									</Border.Background>
+									<Border.BorderBrush>
+										<SolidColorBrush x:Name="DormantCardBorderBrush" Color="#22FFFFFF" />
+									</Border.BorderBrush>
+									<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+										<Ellipse
+											Width="5.5"
+											Height="5.5"
+											StrokeThickness="1.2"
+											Margin="0,0,6,0"
+											Stroke="{x:Reference DormantWeekdayBrush}" />
+										<TextBlock
+											FontFamily="Sitka Display"
+											FontStyle="Italic"
+											FontSize="11.5"
+											VerticalAlignment="Center"
+											Foreground="{x:Reference DormantWeekdayBrush}"
+											Text="{Binding DormantWeekdayText}" />
+										<Border
+											Width="1"
+											Height="9.5"
+											Margin="6,0"
+											VerticalAlignment="Center"
+											Background="{x:Reference DormantDividerBrush}" />
+										<TextBlock
+											FontFamily="Sitka Display"
+											FontWeight="SemiBold"
+											Typography.NumeralStyle="Lining"
+											FontSize="11.5"
+											VerticalAlignment="Center"
+											Foreground="{x:Reference DormantDateBrush}"
+											Text="{Binding DormantDateText}" />
+									</StackPanel>
+								</Border>
+
+								<StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
+									<Button
+										Width="24"
+										Height="24"
+										Margin="0,0,4,0"
+										ToolTip="{Binding PinButtonToolTip}"
+										Command="{Binding TogglePinCommand}">
+										<FrameworkElement.Style>
+											<Style BasedOn="{StaticResource MediaControlButtonStyle}" TargetType="{x:Type Button}">
+												<Setter Property="Foreground" Value="{x:Reference DormantWeekdayBrush}" />
+												<Style.Triggers>
+													<DataTrigger Value="True" Binding="{Binding IsPinned}">
+														<Setter Property="Foreground" Value="{x:Reference DormantDateBrush}" />
+														<Setter Property="Background" Value="{x:Reference DormantSurfaceBrush}" />
+													</DataTrigger>
+												</Style.Triggers>
+											</Style>
+										</FrameworkElement.Style>
+										<Path
+											Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
+											Stretch="Uniform"
+											Width="11"
+											Height="11"
+											RenderTransformOrigin="0.5,0.5"
+											Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
+											<Path.RenderTransform>
+												<RotateTransform Angle="35" />
+											</Path.RenderTransform>
+										</Path>
+									</Button>
+									<Button
+										Width="24"
+										Height="24"
+										Style="{StaticResource MediaControlButtonStyle}"
+										Foreground="{x:Reference DormantWeekdayBrush}"
+										ToolTip="Collapse"
+										Command="{Binding CollapseCommand}">
+										<Path
+											Data="M4,10 L9,5 L14,10"
+											Stretch="Uniform"
+											Width="11"
+											Height="11"
+											StrokeThickness="1.8"
+											StrokeStartLineCap="Round"
+											StrokeEndLineCap="Round"
+											StrokeLineJoin="Round"
+											Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+									</Button>
+								</StackPanel>
+							</Grid>
+
+							<!-- Main Row: Hollow Monochrome Vinyl + Time-of-Day Prompt + Quick Launchers -->
+							<Grid Grid.Row="1" VerticalAlignment="Center">
+								<Grid.ColumnDefinitions>
+									<ColumnDefinition Width="Auto" />
+									<ColumnDefinition Width="*" />
+								</Grid.ColumnDefinitions>
+
+								<!-- Monochrome Vinyl Sleeve Artwork (74x74 matching AlbumArtBorder footprint) -->
+								<Border
+									Grid.Column="0"
+									Width="74"
+									Height="74"
+									CornerRadius="12"
+									BorderThickness="1"
+									ClipToBounds="True"
+									UseLayoutRounding="True"
+									SnapsToDevicePixels="True"
+									VerticalAlignment="Center"
+									Margin="0,0,14,0"
+									Background="{x:Reference DormantSurfaceBrush}"
+									BorderBrush="{x:Reference DormantCardBorderBrush}">
+									<Canvas Width="72" Height="72">
+										<!-- Peeking Vinyl Record (Right) -->
+										<Ellipse
+											Canvas.Left="25.5"
+											Canvas.Top="14.5"
+											Width="43"
+											Height="43"
+											Fill="#111115"
+											Stroke="#38FFFFFF"
+											StrokeThickness="0.9" />
+
+										<!-- Vinyl Specular Sheen & Hairline Grooves -->
+										<Canvas Width="72" Height="72">
+											<Canvas.Clip>
+												<EllipseGeometry Center="47,36" RadiusX="21.2" RadiusY="21.2" />
+											</Canvas.Clip>
+											<Path Data="M47,36 L66,21 L69,30 Z" Fill="#26FFFFFF" />
+											<Path Data="M47,36 L62,57 L54,60 Z" Fill="#18FFFFFF" />
+											<Ellipse
+												Canvas.Left="29.5"
+												Canvas.Top="18.5"
+												Width="35"
+												Height="35"
+												Stroke="#18FFFFFF"
+												StrokeThickness="0.6" />
+											<Ellipse
+												Canvas.Left="33.5"
+												Canvas.Top="22.5"
+												Width="27"
+												Height="27"
+												Stroke="#18FFFFFF"
+												StrokeThickness="0.6" />
+										</Canvas>
+
+										<!-- Vinyl Center Label & Spindle Hole -->
+										<Ellipse
+											Canvas.Left="39.8"
+											Canvas.Top="28.8"
+											Width="14.4"
+											Height="14.4"
+											Fill="#E8E8EC"
+											Stroke="#26000000"
+											StrokeThickness="0.5" />
+										<Ellipse
+											Canvas.Left="45.1"
+											Canvas.Top="34.1"
+											Width="3.8"
+											Height="3.8"
+											Fill="#0E0E12" />
+
+										<!-- Subtle Cast Shadow From Sleeve Onto Vinyl -->
+										<Rectangle
+											Canvas.Left="45"
+											Canvas.Top="13"
+											Width="4.5"
+											Height="46"
+											IsHitTestVisible="False">
+											<Rectangle.Fill>
+												<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+													<GradientStop Color="#48000000" Offset="0" />
+													<GradientStop Color="#00000000" Offset="1" />
+												</LinearGradientBrush>
+											</Rectangle.Fill>
+										</Rectangle>
+
+										<!-- Album Jacket Sleeve (Left) -->
+										<Border
+											Canvas.Left="7.5"
+											Canvas.Top="12.5"
+											Width="38"
+											Height="47"
+											CornerRadius="3.5"
+											BorderThickness="1"
+											BorderBrush="{x:Reference DormantCardBorderBrush}">
+											<Border.Background>
+												<SolidColorBrush x:Name="DormantSleeveBrush" Color="#1C1C21" />
+											</Border.Background>
+											<Canvas Width="36" Height="45">
+												<!-- Paper Spine Crease -->
+												<Line
+													X1="4"
+													Y1="0.5"
+													X2="4"
+													Y2="44.5"
+													Stroke="{x:Reference DormantCardBorderBrush}"
+													StrokeThickness="0.7"
+													Opacity="0.7" />
+												<!-- Editorial Micro-Typography Bars -->
+												<Rectangle
+													Canvas.Left="8.5"
+													Canvas.Top="7.5"
+													Width="16"
+													Height="1.7"
+													RadiusX="0.85"
+													RadiusY="0.85"
+													Opacity="0.74"
+													Fill="{x:Reference DormantDateBrush}" />
+												<Rectangle
+													Canvas.Left="8.5"
+													Canvas.Top="12"
+													Width="10"
+													Height="1.3"
+													RadiusX="0.65"
+													RadiusY="0.65"
+													Opacity="0.62"
+													Fill="{x:Reference DormantWeekdayBrush}" />
+												<!-- Bottom-Left Minimal Catalog Mark -->
+												<Ellipse
+													Canvas.Left="8.5"
+													Canvas.Top="35"
+													Width="4.4"
+													Height="4.4"
+													StrokeThickness="0.9"
+													Opacity="0.72"
+													Stroke="{x:Reference DormantWeekdayBrush}" />
+												<Rectangle
+													Canvas.Left="15"
+													Canvas.Top="36.6"
+													Width="13.5"
+													Height="1.2"
+													RadiusX="0.6"
+													RadiusY="0.6"
+													Opacity="0.52"
+													Fill="{x:Reference DormantWeekdayBrush}" />
+											</Canvas>
+										</Border>
+									</Canvas>
+								</Border>
+
+								<!-- Time-of-Day Editorial Prompt + 1-Click Launch Pills -->
+								<StackPanel Grid.Column="1" VerticalAlignment="Center">
+									<TextBlock
+										FontFamily="Sitka Display"
+										FontWeight="SemiBold"
+										FontSize="16"
+										TextTrimming="CharacterEllipsis"
+										Foreground="{x:Reference DormantDateBrush}"
+										Text="{Binding DormantPromptHeadline}" />
+									<TextBlock
+										FontSize="11.2"
+										Margin="0,2,0,12"
+										TextTrimming="CharacterEllipsis"
+										Foreground="{x:Reference DormantWeekdayBrush}"
+										Text="{Binding DormantPromptSubtitle}" />
+
+									<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+										<Button
+											Style="{StaticResource DormantActionButtonStyle}"
+											Margin="0,0,8,0"
+											Background="{x:Reference DormantSurfaceBrush}"
+											BorderBrush="{x:Reference DormantCardBorderBrush}"
+											Foreground="{x:Reference DormantDateBrush}"
+											ToolTip="Open YT Music (ytm-rs)"
+											Command="{Binding LaunchYouTubeMusicCommand}">
+											<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+												<Path
+													Data="M12,2 A10,10 0 1 0 22,12 A10,10 0 0 0 12,2 Z M10,8.2 L16,12 L10,15.8 Z"
+													Stretch="Uniform"
+													Width="12"
+													Height="12"
+													Margin="0,0,6,0"
+													Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+												<TextBlock Text="YT Music" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+											</StackPanel>
+										</Button>
+
+										<Button
+											Style="{StaticResource DormantActionButtonStyle}"
+											Background="{x:Reference DormantSurfaceBrush}"
+											BorderBrush="{x:Reference DormantCardBorderBrush}"
+											Foreground="{x:Reference DormantDateBrush}"
+											ToolTip="Open YouTube tab in Microsoft Edge"
+											Command="{Binding LaunchYouTubeEdgeCommand}">
+											<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+												<Path
+													Data="M3.2,1.8 C2.5,1.4 1.8,1.9 1.8,2.7 V11.3 C1.8,12.1 2.5,12.6 3.2,12.2 L11.4,7.8 C12.1,7.4 12.1,6.6 11.4,6.2 Z"
+													Stretch="Uniform"
+													Width="10"
+													Height="10"
+													Margin="0,0,6,0"
+													Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+												<TextBlock Text="YouTube" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+											</StackPanel>
+										</Button>
+									</StackPanel>
+								</StackPanel>
 							</Grid>
 						</Grid>
 					</Grid>
