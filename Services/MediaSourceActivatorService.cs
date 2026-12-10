@@ -383,6 +383,119 @@ namespace DynamicIslandMedia.Services
             }
         }
 
+        /// <summary>
+        /// Fast, zero-DOM-crawl lookup of the browser tab title currently matching an SMTC track
+        /// (used by MediaSourceFilterService before emitting MediaChanged to verify whitelisted
+        /// music sites vs Facebook/TikTok/Instagram/random web clips).
+        /// Returns null when the browser window is minimized or has no UIA tab strip (e.g. PWA).
+        /// </summary>
+        public static string? FindMatchingBrowserTabTitle(
+            string rawAppId,
+            string appName,
+            string title,
+            string artist,
+            string album,
+            bool isPlaying)
+        {
+            try
+            {
+                string[] browserExes = ExpectedBrowserExes(rawAppId, appName);
+                if (browserExes.Length == 0) return null;
+
+                List<IntPtr> wins = CollectBrowserWindows();
+                if (wins.Count == 0) return null;
+
+                var targetWins = new List<IntPtr>(wins.Count);
+                foreach (IntPtr h in wins)
+                {
+                    if (WindowMatchesAnyExe(h, browserExes))
+                    {
+                        targetWins.Add(h);
+                    }
+                }
+                if (targetWins.Count == 0) return null;
+
+                string fullTitle = title.Trim();
+                string titleLower = fullTitle.ToLowerInvariant();
+                string cleanTitleLower = ExtractCleanTitle(fullTitle);
+                string fullArtistLower = artist.Trim().ToLowerInvariant();
+                string artistLower = ExtractPrimaryArtist(artist);
+                string albumLower = album.Trim().ToLowerInvariant();
+
+                string? bestTabName = null;
+                int bestScore = int.MinValue;
+                string? activeAudioTab = null;
+
+                foreach (IntPtr hwnd in targetWins)
+                {
+                    if (IsIconic(hwnd)) continue;
+
+                    List<AutomationElement>? tabs = FindBrowserTabItems(hwnd);
+                    if (tabs == null) continue;
+
+                    for (int i = 0; i < tabs.Count; i++)
+                    {
+                        string? nameStr = SafeGetElementName(tabs[i]);
+                        if (string.IsNullOrEmpty(nameStr)) continue;
+
+                        string tabLower = nameStr.ToLowerInvariant();
+                        bool isAudio =
+                            tabLower.Contains("audio playing", StringComparison.Ordinal)
+                            || tabLower.Contains("đang phát âm thanh", StringComparison.Ordinal)
+                            || tabLower.Contains("playing audio", StringComparison.Ordinal)
+                            || tabLower.Contains("正在播放", StringComparison.Ordinal);
+
+                        if (isAudio && activeAudioTab == null)
+                        {
+                            activeAudioTab = nameStr;
+                        }
+
+                        int sc = ScoreMediaTabName(
+                            tabLower,
+                            titleLower,
+                            cleanTitleLower,
+                            artistLower,
+                            fullArtistLower,
+                            albumLower,
+                            isPlaying,
+                            hintTitleLower: string.Empty,
+                            sameWindowAndIndex: false);
+
+                        if (sc >= 35 && sc > bestScore)
+                        {
+                            bestScore = sc;
+                            bestTabName = nameStr;
+                        }
+                    }
+                }
+
+                if (bestTabName != null) return bestTabName;
+                if (isPlaying && activeAudioTab != null) return activeAudioTab;
+
+                // Fallback to non-minimized browser window title (catches PWAs & active tabs when tab strip unavailable)
+                foreach (IntPtr hwnd in targetWins)
+                {
+                    if (IsIconic(hwnd)) continue;
+                    string wtitle = GetWindowTitle(hwnd);
+                    if (!string.IsNullOrWhiteSpace(wtitle))
+                    {
+                        string wl = wtitle.ToLowerInvariant();
+                        if ((titleLower.Length >= 2 && wl.Contains(titleLower, StringComparison.Ordinal)) ||
+                            (cleanTitleLower.Length >= 2 && wl.Contains(cleanTitleLower, StringComparison.Ordinal)))
+                        {
+                            return wtitle;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort verification; fall back to metadata rules if UIA is busy
+            }
+
+            return null;
+        }
+
         private static BrowserTabHint? InspectBrowserMediaTab(
             string rawAppId,
             string appName,

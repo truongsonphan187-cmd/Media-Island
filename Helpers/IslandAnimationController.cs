@@ -124,6 +124,30 @@ namespace DynamicIslandMedia.Helpers
         public Border? WaveBar3 { get; init; }
         public Border? WaveBar4 { get; init; }
         public Border? VolumeHudBorder { get; init; }
+        public ScaleTransform? VolumeHudScale { get; init; }
+        public SolidColorBrush? VolumeForegroundBrush { get; init; }
+        public SolidColorBrush? VolumeTrackBrush { get; init; }
+        public TranslateTransform? VolumeHudNudgeTranslate { get; init; }
+        public FrameworkElement? MediaAppBadge { get; init; }
+        public ScaleTransform? MediaAppBadgeScale { get; init; }
+        public FrameworkElement? NoMediaBadge { get; init; }
+        public ScaleTransform? NoMediaBadgeScale { get; init; }
+        public FrameworkElement? DormantDateBadge { get; init; }
+        public ScaleTransform? DormantDateBadgeScale { get; init; }
+        public FrameworkElement? MediaExpandedGrid { get; init; }
+        public ScaleTransform? MediaExpandedScale { get; init; }
+        public FrameworkElement? NoMediaExpandedGrid { get; init; }
+        public ScaleTransform? NoMediaExpandedScale { get; init; }
+        public FrameworkElement? DormantExpandedGrid { get; init; }
+        public ScaleTransform? DormantExpandedScale { get; init; }
+        public GradientStop? NoMediaDotStop1 { get; init; }
+        public GradientStop? NoMediaDotStop2 { get; init; }
+        public GradientStop? NoMediaVinylStop1 { get; init; }
+        public GradientStop? NoMediaVinylStop2 { get; init; }
+        public GradientStop? NoMediaSleeveStop1 { get; init; }
+        public GradientStop? NoMediaSleeveStop2 { get; init; }
+        public GradientStop? NoMediaEbbStop1 { get; init; }
+        public GradientStop? NoMediaEbbStop2 { get; init; }
     }
 
     public sealed class IslandAnimationController
@@ -135,6 +159,16 @@ namespace DynamicIslandMedia.Helpers
             Collapse,
             CompactWidth
         }
+
+        private enum ExpandedStage
+        {
+            Media,
+            NoMedia,
+            Dormant
+        }
+
+        private ExpandedStage _expandedStage = ExpandedStage.Media;
+        private int _expandedStageGeneration;
 
         private const double BackgroundOvershootBleed = 6.0;
         private const double BackgroundHorizontalBleed = 54.0;
@@ -179,6 +213,7 @@ namespace DynamicIslandMedia.Helpers
         private bool _isSquigglyWaving;
         private bool _isSeekInteracting;
         private bool _isLiveStream;
+        private bool _isVolumeHudActive;
 
         private MorphKind _morphKind = MorphKind.None;
         private long _morphStartTimestamp;
@@ -433,11 +468,13 @@ namespace DynamicIslandMedia.Helpers
 
                 if (compactBg != null && _startCompactBgOpacity > 0.0)
                 {
+                    compactBg.BeginAnimation(UIElement.OpacityProperty, null);
                     compactBg.Visibility = Visibility.Visible;
                 }
 
                 if (expandedBackground != null)
                 {
+                    expandedBackground.BeginAnimation(UIElement.OpacityProperty, null);
                     expandedBackground.Opacity = _startExpandedBackgroundOpacity;
                     expandedBackground.Visibility = Visibility.Visible;
                 }
@@ -475,10 +512,20 @@ namespace DynamicIslandMedia.Helpers
                 _startCompactOpacity = compactWasVisible ? compactGrid!.Opacity : 0.0;
                 _startCompactScale = compactWasVisible && _targets.CompactScale != null ? _targets.CompactScale.ScaleX : 0.94;
 
+                if (expandedBackground != null)
+                {
+                    expandedBackground.BeginAnimation(UIElement.OpacityProperty, null);
+                    expandedBackground.Opacity = _startExpandedBackgroundOpacity;
+                }
+
                 if (compactBg != null)
                 {
+                    compactBg.BeginAnimation(UIElement.OpacityProperty, null);
                     compactBg.Opacity = _startCompactBgOpacity;
-                    compactBg.Visibility = Visibility.Visible;
+                    if (!_isDormant || _startCompactBgOpacity > 0.0)
+                    {
+                        compactBg.Visibility = Visibility.Visible;
+                    }
                 }
 
                 if (compactGrid != null)
@@ -505,7 +552,7 @@ namespace DynamicIslandMedia.Helpers
         public void AnimateCompactWidth(bool isExpanded, bool hasMedia, bool isDormant = false, bool slowDormantGlide = false)
         {
             _lastHasMedia = hasMedia;
-            if (isExpanded || _targets.IslandBorder == null) return;
+            if (isExpanded || _isVolumeHudActive || _targets.IslandBorder == null) return;
 
             double targetWidth = hasMedia
                 ? WindowPositioningHelper.CompactMediaWidth
@@ -573,6 +620,8 @@ namespace DynamicIslandMedia.Helpers
             Border? compactBg = _targets.CompactAmbientBackground;
 
             ApplyDormantTypographyColors(isLightTheme, durationMs: animate && enteringDormant && wasDormant ? 450 : 0);
+            ApplyVolumeHudColors(enteringDormant, isLightTheme, animate ? 320 : 0);
+            SyncExpandedPresenceState(hasMedia, enteringDormant, animate);
 
             if (hasMedia)
             {
@@ -691,6 +740,33 @@ namespace DynamicIslandMedia.Helpers
                 compactBg.BeginAnimation(UIElement.OpacityProperty, bgOut);
             }
 
+            // Mirror the exact same single-curve 4.0s color drain on ExpandedBackground when Expanded!
+            if (_targets.ExpandedBackground is { } expBg)
+            {
+                if (_lastIsExpanded && expBg.Visibility == Visibility.Visible)
+                {
+                    var expBgOut = new DoubleAnimation(expBg.Opacity, 0.0, TimeSpan.FromMilliseconds(drainMs))
+                    {
+                        EasingFunction = sineInOut
+                    };
+                    Timeline.SetDesiredFrameRate(expBgOut, _morphFps);
+                    expBgOut.Completed += (_, _) =>
+                    {
+                        if (gen == _dormantGeneration && _isDormant && expBg != null)
+                        {
+                            expBg.Visibility = Visibility.Hidden;
+                        }
+                    };
+                    expBg.BeginAnimation(UIElement.OpacityProperty, expBgOut);
+                }
+                else
+                {
+                    expBg.BeginAnimation(UIElement.OpacityProperty, null);
+                    expBg.Opacity = 0.0;
+                    expBg.Visibility = Visibility.Hidden;
+                }
+            }
+
             // Gently fade "No media playing" out over 0..650ms
             if (idleContent != null && idleContent.Visibility == Visibility.Visible)
             {
@@ -761,16 +837,191 @@ namespace DynamicIslandMedia.Helpers
             }
         }
 
+        private void SyncExpandedPresenceState(bool hasMedia, bool isDormant, bool animate)
+        {
+            ExpandedStage nextStage = hasMedia
+                ? ExpandedStage.Media
+                : (isDormant ? ExpandedStage.Dormant : ExpandedStage.NoMedia);
+
+            ExpandedStage prevStage = _expandedStage;
+            _expandedStage = nextStage;
+            int gen = ++_expandedStageGeneration;
+
+            FrameworkElement? mediaGrid = _targets.MediaExpandedGrid;
+            FrameworkElement? noMediaGrid = _targets.NoMediaExpandedGrid;
+            FrameworkElement? dormantGrid = _targets.DormantExpandedGrid;
+
+            // If collapsed or instant sync requested, snap layers cleanly so next Expand is crisp
+            if (!animate || !_lastIsExpanded || prevStage == nextStage)
+            {
+                SetExpandedLayerImmediate(mediaGrid, _targets.MediaExpandedScale, nextStage == ExpandedStage.Media);
+                SetExpandedLayerImmediate(noMediaGrid, _targets.NoMediaExpandedScale, nextStage == ExpandedStage.NoMedia);
+                SetExpandedLayerImmediate(dormantGrid, _targets.DormantExpandedScale, nextStage == ExpandedStage.Dormant);
+                return;
+            }
+
+            bool isNoMediaToDormant = prevStage == ExpandedStage.NoMedia && nextStage == ExpandedStage.Dormant;
+            int outMs = isNoMediaToDormant ? 650 : 220;
+            int inDelayMs = isNoMediaToDormant ? 520 : 110;
+            int inMs = isNoMediaToDormant ? 980 : 300;
+            IEasingFunction outEase = isNoMediaToDormant
+                ? new SineEase { EasingMode = EasingMode.EaseInOut }
+                : new CubicEase { EasingMode = EasingMode.EaseOut };
+            IEasingFunction inEase = isNoMediaToDormant
+                ? new SineEase { EasingMode = EasingMode.EaseOut }
+                : new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            AnimateExpandedLayer(mediaGrid, _targets.MediaExpandedScale, nextStage == ExpandedStage.Media, gen, outMs, inDelayMs, inMs, outEase, inEase);
+            AnimateExpandedLayer(noMediaGrid, _targets.NoMediaExpandedScale, nextStage == ExpandedStage.NoMedia, gen, outMs, inDelayMs, inMs, outEase, inEase);
+            AnimateExpandedLayer(dormantGrid, _targets.DormantExpandedScale, nextStage == ExpandedStage.Dormant, gen, outMs, inDelayMs, inMs, outEase, inEase);
+        }
+
+        private static void SetExpandedLayerImmediate(FrameworkElement? layer, ScaleTransform? scale, bool visible)
+        {
+            if (layer == null) return;
+            layer.BeginAnimation(UIElement.OpacityProperty, null);
+            layer.Opacity = visible ? 1.0 : 0.0;
+            layer.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            layer.IsHitTestVisible = visible;
+            if (scale != null)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+            }
+        }
+
+        private void AnimateExpandedLayer(
+            FrameworkElement? layer,
+            ScaleTransform? scale,
+            bool show,
+            int gen,
+            int outMs,
+            int inDelayMs,
+            int inMs,
+            IEasingFunction outEase,
+            IEasingFunction inEase)
+        {
+            if (layer == null) return;
+
+            if (show)
+            {
+                layer.BeginAnimation(UIElement.OpacityProperty, null);
+                layer.Opacity = 0.0;
+                layer.Visibility = Visibility.Visible;
+                layer.IsHitTestVisible = true;
+
+                var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(inMs))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(inDelayMs),
+                    EasingFunction = inEase
+                };
+                Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
+                layer.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+
+                if (scale != null)
+                {
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    scale.ScaleX = 0.97;
+                    scale.ScaleY = 0.97;
+
+                    var sx = new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(inMs))
+                    {
+                        BeginTime = TimeSpan.FromMilliseconds(inDelayMs),
+                        EasingFunction = inEase
+                    };
+                    var sy = new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(inMs))
+                    {
+                        BeginTime = TimeSpan.FromMilliseconds(inDelayMs),
+                        EasingFunction = inEase
+                    };
+                    Timeline.SetDesiredFrameRate(sx, _morphFps);
+                    Timeline.SetDesiredFrameRate(sy, _morphFps);
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                }
+                return;
+            }
+
+            layer.IsHitTestVisible = false;
+            if (layer.Visibility != Visibility.Visible || layer.Opacity <= 0.01)
+            {
+                SetExpandedLayerImmediate(layer, scale, visible: false);
+                return;
+            }
+
+            var fadeOut = new DoubleAnimation(layer.Opacity, 0.0, TimeSpan.FromMilliseconds(outMs))
+            {
+                EasingFunction = outEase
+            };
+            Timeline.SetDesiredFrameRate(fadeOut, _morphFps);
+            fadeOut.Completed += (_, _) =>
+            {
+                if (gen == _expandedStageGeneration)
+                {
+                    SetExpandedLayerImmediate(layer, scale, visible: false);
+                }
+            };
+            layer.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+
+            if (scale != null)
+            {
+                var sx = new DoubleAnimation(scale.ScaleX, 0.97, TimeSpan.FromMilliseconds(outMs)) { EasingFunction = outEase };
+                var sy = new DoubleAnimation(scale.ScaleY, 0.97, TimeSpan.FromMilliseconds(outMs)) { EasingFunction = outEase };
+                Timeline.SetDesiredFrameRate(sx, _morphFps);
+                Timeline.SetDesiredFrameRate(sy, _morphFps);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+            }
+        }
+
         public void UpdateDormantTheme(bool isLightTheme, bool animate)
         {
             _isLightTheme = isLightTheme;
             int durMs = animate ? 450 : 0;
             ApplyDormantTypographyColors(isLightTheme, durMs);
+            ApplyVolumeHudColors(_isDormant, isLightTheme, durMs);
 
             if (_isDormant)
             {
                 ApplyMonochromeShellColors(isLightTheme, durMs);
             }
+        }
+
+        private void ApplyVolumeHudColors(bool isDormant, bool isLightTheme, int durationMs)
+        {
+            Color fg = isDormant && isLightTheme
+                ? Color.FromRgb(0x14, 0x14, 0x16)
+                : Color.FromRgb(0xF5, 0xF5, 0xFA);
+            Color track = isDormant && isLightTheme
+                ? Color.FromArgb(0x22, 0x00, 0x00, 0x00)
+                : (isDormant
+                    ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x2B, 0xFF, 0xFF, 0xFF));
+            Color fill1 = isDormant
+                ? (isLightTheme ? Color.FromRgb(0x18, 0x18, 0x1B) : Color.FromRgb(0xE4, 0xE4, 0xE7))
+                : (_hasAmbientColors ? LerpColor(_lastColor1, Colors.White, 0.28) : Color.FromRgb(0x7B, 0x93, 0xFF));
+            Color fill2 = isDormant
+                ? (isLightTheme ? Color.FromRgb(0x3F, 0x3F, 0x46) : Color.FromRgb(0xFF, 0xFF, 0xFF))
+                : (_hasAmbientColors ? LerpColor(_lastColor2, Colors.White, 0.28) : Color.FromRgb(0xD8, 0x84, 0xFF));
+
+            if (durationMs <= 0)
+            {
+                SetBrushColorImmediate(_targets.VolumeForegroundBrush, fg);
+                SetBrushColorImmediate(_targets.VolumeTrackBrush, track);
+                SetStopColorImmediate(_targets.VolumeFillStop1, fill1);
+                SetStopColorImmediate(_targets.VolumeFillStop2, fill2);
+                return;
+            }
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
+            AnimateBrushColor(_targets.VolumeForegroundBrush, fg, dur, ease, _morphFps);
+            AnimateBrushColor(_targets.VolumeTrackBrush, track, dur, ease, _morphFps);
+            AnimateStopColor(_targets.VolumeFillStop1, fill1, dur, ease, _morphFps);
+            AnimateStopColor(_targets.VolumeFillStop2, fill2, dur, ease, _morphFps);
         }
 
         private void ApplyMonochromeShellColors(bool isLightTheme, int durationMs)
@@ -1003,6 +1254,15 @@ namespace DynamicIslandMedia.Helpers
                     SetStopColorImmediate(_targets.IslandBorderStop1, border1);
                     SetStopColorImmediate(_targets.IslandBorderStopMid, borderMid);
                     SetStopColorImmediate(_targets.IslandBorderStop2, border2);
+
+                    SetStopColorImmediate(_targets.NoMediaDotStop1, wave1);
+                    SetStopColorImmediate(_targets.NoMediaDotStop2, wave2);
+                    SetStopColorImmediate(_targets.NoMediaVinylStop1, wave1);
+                    SetStopColorImmediate(_targets.NoMediaVinylStop2, wave2);
+                    SetStopColorImmediate(_targets.NoMediaSleeveStop1, wave1);
+                    SetStopColorImmediate(_targets.NoMediaSleeveStop2, wave2);
+                    SetStopColorImmediate(_targets.NoMediaEbbStop1, wave1);
+                    SetStopColorImmediate(_targets.NoMediaEbbStop2, wave2);
                 }
 
                 SetStopColorImmediate(_targets.SeekFillStop1, seekFill1);
@@ -1079,16 +1339,28 @@ namespace DynamicIslandMedia.Helpers
                 AnimateStopColor(_targets.IslandBorderStop2, border2, dur, ease, _morphFps);
             }
 
-            bool volumeHudVisible = _targets.VolumeHudBorder is { Visibility: Visibility.Visible } vhud && vhud.Opacity > 0.01;
-            if (volumeHudVisible)
+            if (!_isDormant)
             {
-                AnimateStopColor(_targets.VolumeFillStop1, wave1, dur, ease, _morphFps);
-                AnimateStopColor(_targets.VolumeFillStop2, wave2, dur, ease, _morphFps);
-            }
-            else
-            {
-                SetStopColorImmediate(_targets.VolumeFillStop1, wave1);
-                SetStopColorImmediate(_targets.VolumeFillStop2, wave2);
+                SetStopColorImmediate(_targets.NoMediaDotStop1, wave1);
+                SetStopColorImmediate(_targets.NoMediaDotStop2, wave2);
+                SetStopColorImmediate(_targets.NoMediaVinylStop1, wave1);
+                SetStopColorImmediate(_targets.NoMediaVinylStop2, wave2);
+                SetStopColorImmediate(_targets.NoMediaSleeveStop1, wave1);
+                SetStopColorImmediate(_targets.NoMediaSleeveStop2, wave2);
+                SetStopColorImmediate(_targets.NoMediaEbbStop1, wave1);
+                SetStopColorImmediate(_targets.NoMediaEbbStop2, wave2);
+
+                bool volumeHudVisible = _targets.VolumeHudBorder is { Visibility: Visibility.Visible } vhud && vhud.Opacity > 0.01;
+                if (volumeHudVisible)
+                {
+                    AnimateStopColor(_targets.VolumeFillStop1, wave1, dur, ease, _morphFps);
+                    AnimateStopColor(_targets.VolumeFillStop2, wave2, dur, ease, _morphFps);
+                }
+                else
+                {
+                    SetStopColorImmediate(_targets.VolumeFillStop1, wave1);
+                    SetStopColorImmediate(_targets.VolumeFillStop2, wave2);
+                }
             }
 
             bool expandedVisible = _targets.ExpandedBackground is { Visibility: Visibility.Visible } ebg && ebg.Opacity > 0.01;
@@ -1236,25 +1508,160 @@ namespace DynamicIslandMedia.Helpers
             SyncSquigglySeekWave();
         }
 
-        public void AnimateVolumeHud(bool visible)
+        public void AnimateVolumeHud(
+            bool visible,
+            int effectiveVolumePercent,
+            bool isExpanded,
+            bool hasMedia,
+            bool isDormant,
+            bool isLightTheme)
         {
             Border? hud = _targets.VolumeHudBorder;
             if (hud == null) return;
 
             int gen = ++_volumeHudGeneration;
+            _isVolumeHudActive = visible && !isExpanded;
+            ApplyVolumeHudColors(isDormant, isLightTheme, durationMs: 0);
 
             if (visible)
             {
+                bool wasVisible = hud.Visibility == Visibility.Visible && hud.Opacity > 0.05;
+
+                if (isExpanded)
+                {
+                    // Option 4 (Left Pill Morph): lock exact left/top edge to ExpandedCenterTranslate so it aligns
+                    // pixel-perfectly with MediaAppBadge / DormantDateBadge / AlbumArtBorder in BOTH Notch and Floating modes,
+                    // expanding ONLY rightward as volume rises (202px at 0% -> 288px at 100%)
+                    AnimateLeftBadges(visible: false, durationMs: 220);
+
+                    double leftX = _targets.ExpandedCenterTranslate?.X ?? 13.0;
+                    double topY = _targets.ExpandedCenterTranslate?.Y ?? 10.0;
+                    double targetWidth = ResolveExpandedVolumeWidth(effectiveVolumePercent);
+
+                    hud.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+                    hud.VerticalAlignment = VerticalAlignment.Top;
+                    hud.Height = 23.0;
+                    hud.Margin = new Thickness(leftX, topY, 0, 0);
+                    hud.Padding = new Thickness(9, 0, 9, 0);
+                    hud.CornerRadius = new CornerRadius(11.5);
+                    hud.BorderThickness = new Thickness(1.0);
+
+                    if (isDormant)
+                    {
+                        hud.Background = new SolidColorBrush(isLightTheme
+                            ? Color.FromArgb(0x16, 0x00, 0x00, 0x00)
+                            : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+                        hud.BorderBrush = new SolidColorBrush(isLightTheme
+                            ? Color.FromArgb(0x22, 0x00, 0x00, 0x00)
+                            : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                    }
+                    else
+                    {
+                        hud.Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x1E, 0x28));
+                        hud.BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                    }
+
+                    if (wasVisible && !double.IsNaN(hud.Width) && hud.Width > 0.0)
+                    {
+                        AnimateExpandedVolumePillWidth(hud, targetWidth);
+                    }
+                    else
+                    {
+                        hud.BeginAnimation(FrameworkElement.WidthProperty, null);
+                        hud.Width = targetWidth;
+                    }
+
+                    if (_targets.VolumeHudScale is { } hudScale)
+                    {
+                        double fromScaleX = wasVisible ? hudScale.ScaleX : 0.84;
+                        hudScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        hudScale.ScaleX = fromScaleX;
+                        var scaleIn = new DoubleAnimation(fromScaleX, 1.0, TimeSpan.FromMilliseconds(260))
+                        {
+                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                        };
+                        Timeline.SetDesiredFrameRate(scaleIn, _morphFps);
+                        hudScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleIn);
+                    }
+                }
+                else
+                {
+                    // Restore left badges in case we transitioned from Expanded -> Compact while HUD was visible
+                    AnimateLeftBadges(visible: true, durationMs: 0);
+
+                    if (_targets.VolumeHudScale is { } hudScale)
+                    {
+                        hudScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        hudScale.ScaleX = 1.0;
+                    }
+
+                    // Ensure expanded content never ghosts behind the compact Volume HUD if collapsing was in-flight
+                    if (_targets.ExpandedContentGrid is { } expGrid && expGrid.Visibility == Visibility.Visible)
+                    {
+                        expGrid.BeginAnimation(UIElement.OpacityProperty, null);
+                        expGrid.Opacity = 0.0;
+                        expGrid.Visibility = Visibility.Collapsed;
+                    }
+                    if (_targets.ExpandedBackground is { } expBg && expBg.Visibility == Visibility.Visible)
+                    {
+                        expBg.BeginAnimation(UIElement.OpacityProperty, null);
+                        expBg.Opacity = 0.0;
+                        expBg.Visibility = Visibility.Hidden;
+                    }
+
+                    hud.BeginAnimation(FrameworkElement.WidthProperty, null);
+                    hud.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+                    hud.VerticalAlignment = VerticalAlignment.Stretch;
+                    hud.Width = double.NaN;
+                    hud.Height = double.NaN;
+                    hud.Margin = new Thickness(0);
+                    hud.Padding = new Thickness(13, 0, 13, 0);
+                    hud.CornerRadius = new CornerRadius(0);
+                    hud.BorderThickness = new Thickness(0);
+                    hud.Background = System.Windows.Media.Brushes.Transparent;
+                    hud.BorderBrush = null;
+
+                    if (_targets.CompactContentGrid is { } compactGrid)
+                    {
+                        compactGrid.IsHitTestVisible = false;
+                        var compactOut = new DoubleAnimation(compactGrid.Opacity, 0.0, TimeSpan.FromMilliseconds(110))
+                        {
+                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                        };
+                        Timeline.SetDesiredFrameRate(compactOut, _morphFps);
+                        compactGrid.BeginAnimation(UIElement.OpacityProperty, compactOut);
+                    }
+
+                    UpdateElasticVolumeWidth(effectiveVolumePercent, isExpanded: false, hasMedia, isDormant);
+                }
+
                 double fromOpacity = hud.Visibility == Visibility.Visible ? hud.Opacity : 0.0;
                 hud.Visibility = Visibility.Visible;
+                hud.IsHitTestVisible = true;
 
-                var fadeIn = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(140))
+                var fadeIn = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(isExpanded ? 220 : 140))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 };
                 Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
                 hud.BeginAnimation(UIElement.OpacityProperty, fadeIn);
                 return;
+            }
+
+            hud.IsHitTestVisible = false;
+            AnimateLeftBadges(visible: true, durationMs: isExpanded ? 240 : 0);
+
+            if (!isExpanded && _targets.CompactContentGrid is { } compactRestore)
+            {
+                compactRestore.IsHitTestVisible = true;
+                var compactIn = new DoubleAnimation(compactRestore.Opacity, 1.0, TimeSpan.FromMilliseconds(180))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                Timeline.SetDesiredFrameRate(compactIn, _morphFps);
+                compactRestore.BeginAnimation(UIElement.OpacityProperty, compactIn);
+
+                AnimateCompactWidth(false, hasMedia, isDormant, slowDormantGlide: false);
             }
 
             if (hud.Visibility != Visibility.Visible)
@@ -1264,9 +1671,19 @@ namespace DynamicIslandMedia.Helpers
                 return;
             }
 
-            var fadeOut = new DoubleAnimation(hud.Opacity, 0.0, TimeSpan.FromMilliseconds(220))
+            if (isExpanded && _targets.VolumeHudScale is { } outScale)
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                var scaleOut = new DoubleAnimation(outScale.ScaleX, 0.86, TimeSpan.FromMilliseconds(220))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+                };
+                Timeline.SetDesiredFrameRate(scaleOut, _morphFps);
+                outScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleOut);
+            }
+
+            var fadeOut = new DoubleAnimation(hud.Opacity, 0.0, TimeSpan.FromMilliseconds(isExpanded ? 210 : 190))
+            {
+                EasingFunction = new CubicEase { EasingMode = isExpanded ? EasingMode.EaseInOut : EasingMode.EaseIn }
             };
             Timeline.SetDesiredFrameRate(fadeOut, _morphFps);
             fadeOut.Completed += (_, _) =>
@@ -1276,9 +1693,159 @@ namespace DynamicIslandMedia.Helpers
                     _targets.VolumeHudBorder.Visibility = Visibility.Collapsed;
                     _targets.VolumeHudBorder.BeginAnimation(UIElement.OpacityProperty, null);
                     _targets.VolumeHudBorder.Opacity = 0.0;
+                    if (_targets.VolumeHudScale != null)
+                    {
+                        _targets.VolumeHudScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        _targets.VolumeHudScale.ScaleX = 1.0;
+                    }
                 }
             };
             hud.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        }
+
+        public void UpdateElasticVolumeWidth(int effectiveVolumePercent, bool isExpanded, bool hasMedia, bool isDormant)
+        {
+            _lastHasMedia = hasMedia;
+
+            // Expanded Mode (Option 4): breathe the left-anchored Volume pill smoothly rightward (202px -> 288px)
+            if (isExpanded)
+            {
+                if (_targets.VolumeHudBorder is { Visibility: Visibility.Visible } hud)
+                {
+                    AnimateExpandedVolumePillWidth(hud, ResolveExpandedVolumeWidth(effectiveVolumePercent));
+                }
+                return;
+            }
+
+            if (!_isVolumeHudActive || _targets.IslandBorder == null) return;
+
+            // Compact Pill Mode: 0% starts at exact CompactMediaWidth (202px) and breathes smoothly up to 264px at 100%
+            double ratio = Math.Clamp(effectiveVolumePercent / 100.0, 0.0, 1.0);
+            double targetWidth = WindowPositioningHelper.CompactMediaWidth + ratio * 62.0;
+            // Match exact compact height (29px in Dormant Monochrome Notch, 32px otherwise)
+            double targetHeight = ResolveCompactHeight(hasMedia, isDormant, _notchEdge);
+
+            if (_morphKind == MorphKind.Expand) return;
+
+            if (_morphKind == MorphKind.Collapse)
+            {
+                if (_targets.ExpandedContentGrid is { } expGrid && expGrid.Visibility == Visibility.Visible)
+                {
+                    expGrid.BeginAnimation(UIElement.OpacityProperty, null);
+                    expGrid.Opacity = 0.0;
+                    expGrid.Visibility = Visibility.Collapsed;
+                }
+                if (_targets.ExpandedBackground is { } expBg && expBg.Visibility == Visibility.Visible)
+                {
+                    expBg.BeginAnimation(UIElement.OpacityProperty, null);
+                    expBg.Opacity = 0.0;
+                    expBg.Visibility = Visibility.Hidden;
+                }
+            }
+
+            _startWidth = _currentLogicalWidth > 0.0 ? _currentLogicalWidth : targetWidth;
+            _startHeight = _currentLogicalHeight > 0.0 ? _currentLogicalHeight : targetHeight;
+            if (Math.Abs(_startWidth - targetWidth) < 0.2 &&
+                Math.Abs(_startHeight - targetHeight) < 0.2 &&
+                !_isMorphing)
+            {
+                return;
+            }
+
+            _morphTargetCompactWidth = targetWidth;
+            _morphTargetCompactHeight = targetHeight;
+            _morphKind = MorphKind.CompactWidth;
+            _morphDurationMs = 210.0;
+            _morphDamping = 0.92;
+            _morphOmega = 11.5;
+
+            StartMorphLoop();
+        }
+
+        private static double ResolveExpandedVolumeWidth(int effectiveVolumePercent)
+        {
+            // Starts at exact CompactMediaWidth (202px) at 0%, expands rightward up to 288px at 100%
+            // (leaving generous breathing room before the right-side Pin & Collapse icons)
+            double ratio = Math.Clamp(effectiveVolumePercent / 100.0, 0.0, 1.0);
+            return WindowPositioningHelper.CompactMediaWidth + ratio * 86.0;
+        }
+
+        private void AnimateExpandedVolumePillWidth(Border hud, double targetWidth)
+        {
+            double fromWidth = !double.IsNaN(hud.Width) && hud.Width > 0.0
+                ? hud.Width
+                : (hud.ActualWidth > 0.0 ? hud.ActualWidth : WindowPositioningHelper.CompactMediaWidth);
+            if (Math.Abs(fromWidth - targetWidth) < 0.2) return;
+
+            var anim = new DoubleAnimation(fromWidth, targetWidth, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            Timeline.SetDesiredFrameRate(anim, _morphFps);
+            hud.BeginAnimation(FrameworkElement.WidthProperty, anim);
+        }
+
+        public void PlayVolumeBoundaryNudge(int direction)
+        {
+            if (direction == 0 || _targets.VolumeHudNudgeTranslate == null) return;
+
+            double offset = direction < 0 ? -3.5 : 3.5;
+            var anim = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromMilliseconds(200)
+            };
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(offset, KeyTime.FromPercent(0.38), new CubicEase { EasingMode = EasingMode.EaseOut }));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromPercent(1.0), new CubicEase { EasingMode = EasingMode.EaseOut }));
+            Timeline.SetDesiredFrameRate(anim, _morphFps);
+            _targets.VolumeHudNudgeTranslate.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        private void AnimateLeftBadges(bool visible, int durationMs)
+        {
+            AnimateLeftBadge(_targets.MediaAppBadge, _targets.MediaAppBadgeScale, visible, durationMs);
+            AnimateLeftBadge(_targets.NoMediaBadge, _targets.NoMediaBadgeScale, visible, durationMs);
+            AnimateLeftBadge(_targets.DormantDateBadge, _targets.DormantDateBadgeScale, visible, durationMs);
+        }
+
+        private void AnimateLeftBadge(FrameworkElement? badge, ScaleTransform? scale, bool visible, int durationMs)
+        {
+            if (badge == null) return;
+            badge.IsHitTestVisible = visible;
+
+            double targetOpacity = visible ? 1.0 : 0.0;
+            double targetScaleX = visible ? 1.0 : 1.08;
+
+            if (durationMs <= 0)
+            {
+                badge.BeginAnimation(UIElement.OpacityProperty, null);
+                badge.Opacity = targetOpacity;
+                if (scale != null)
+                {
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    scale.ScaleX = targetScaleX;
+                }
+                return;
+            }
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var opAnim = new DoubleAnimation(badge.Opacity, targetOpacity, TimeSpan.FromMilliseconds(durationMs))
+            {
+                BeginTime = visible ? TimeSpan.FromMilliseconds(45) : TimeSpan.Zero,
+                EasingFunction = ease
+            };
+            Timeline.SetDesiredFrameRate(opAnim, _morphFps);
+            badge.BeginAnimation(UIElement.OpacityProperty, opAnim);
+
+            if (scale != null)
+            {
+                var sxAnim = new DoubleAnimation(scale.ScaleX, targetScaleX, TimeSpan.FromMilliseconds(durationMs + 30))
+                {
+                    BeginTime = visible ? TimeSpan.FromMilliseconds(35) : TimeSpan.Zero,
+                    EasingFunction = ease
+                };
+                Timeline.SetDesiredFrameRate(sxAnim, _morphFps);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, sxAnim);
+            }
         }
 
         public void StopAll()

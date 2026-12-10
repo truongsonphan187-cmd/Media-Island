@@ -26,9 +26,17 @@ namespace DynamicIslandMedia.ViewModels
 
         private readonly DispatcherTimer _collapseTimer;
         private readonly DispatcherTimer _noMediaGraceTimer;
+        private readonly DispatcherTimer _noMediaGraceProgressTimer;
         private readonly DispatcherTimer _settingsSaveTimer;
         private readonly DispatcherTimer _volumeHudTimer;
         private readonly DispatcherTimer _dateRefreshTimer;
+
+        private const double NoMediaGraceDurationSeconds = 15.0;
+        private DateTime _noMediaGraceStartUtc;
+        private double _noMediaGracePercent = 100.0;
+        private string _noMediaGraceSecondsText = "15s";
+        private Color _lastMediaPrimaryColor = AlbumColorExtractor.FallbackColor1;
+        private Color _lastMediaSecondaryColor = AlbumColorExtractor.FallbackColor2;
 
         private MediaPlaybackInfo _currentMedia = new();
         private bool _isExpanded;
@@ -54,10 +62,12 @@ namespace DynamicIslandMedia.ViewModels
         private int _volumePercent;
         private bool _isMuted;
         private bool _isVolumeHudVisible;
+        private bool _isInteractingWithVolumeHud;
         private bool _disposed;
 
         public event PropertyChangedEventHandler? PropertyChanged;
         public event Action? RequestResetPosition;
+        public event Action<int>? VolumeBoundaryNudge;
         public Func<bool>? IsCursorInsideIsland { get; set; }
 
         public MainViewModel(
@@ -75,6 +85,7 @@ namespace DynamicIslandMedia.ViewModels
             _edgeDistance = _settings.EdgeDistance;
             _isMasterEnabled = _settings.IsMasterEnabled;
             _isPinned = _settings.IsPositionPinned;
+            _mediaService.SetMusicOnlyFilterEnabled(_settings.MusicOnlyFilterEnabled);
 
             var initialVolume = _volumeService.GetMasterVolume();
             _volumePercent = initialVolume.VolumePercent;
@@ -90,9 +101,16 @@ namespace DynamicIslandMedia.ViewModels
             // 15-second grace period timer when active media stops
             _noMediaGraceTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(15)
+                Interval = TimeSpan.FromSeconds(NoMediaGraceDurationSeconds)
             };
             _noMediaGraceTimer.Tick += OnNoMediaGraceTimerTick;
+
+            // Smooth 80ms countdown progress tick (ONLY runs while Expanded during the 15s grace period)
+            _noMediaGraceProgressTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(80)
+            };
+            _noMediaGraceProgressTimer.Tick += OnNoMediaGraceProgressTimerTick;
 
             // 250ms debounce for EdgeDistance slider persistence
             _settingsSaveTimer = new DispatcherTimer
@@ -101,12 +119,14 @@ namespace DynamicIslandMedia.ViewModels
             };
             _settingsSaveTimer.Tick += OnSettingsSaveTimerTick;
 
-            // 1.2s auto-hide timer for inline Volume HUD
+            // 2.2s auto-hide timer for inline Elastic Volume HUD
             _volumeHudTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(1200)
+                Interval = TimeSpan.FromMilliseconds(2200)
             };
             _volumeHudTimer.Tick += OnVolumeHudTimerTick;
+            _volumeService.ExternalVolumeChanged += OnExternalVolumeChanged;
+            _volumeService.DefaultDeviceVolumeSynced += OnDefaultDeviceVolumeSynced;
 
             // Low-overhead 30s clock check so Dormant monochrome date rolls over cleanly at midnight
             _dateRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -172,8 +192,41 @@ namespace DynamicIslandMedia.ViewModels
             }
         }
 
-        public Color PrimaryColor => CurrentMedia.PrimaryColor;
-        public Color SecondaryColor => CurrentMedia.SecondaryColor;
+        public Color PrimaryColor =>
+            CurrentMedia.HasMedia
+                ? CurrentMedia.PrimaryColor
+                : (_hasEverShownMedia && !_isDormant ? _lastMediaPrimaryColor : CurrentMedia.PrimaryColor);
+
+        public Color SecondaryColor =>
+            CurrentMedia.HasMedia
+                ? CurrentMedia.SecondaryColor
+                : (_hasEverShownMedia && !_isDormant ? _lastMediaSecondaryColor : CurrentMedia.SecondaryColor);
+
+        public double NoMediaGracePercent
+        {
+            get => _noMediaGracePercent;
+            private set
+            {
+                if (Math.Abs(_noMediaGracePercent - value) > 0.05)
+                {
+                    _noMediaGracePercent = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string NoMediaGraceSecondsText
+        {
+            get => _noMediaGraceSecondsText;
+            private set
+            {
+                if (_noMediaGraceSecondsText != value)
+                {
+                    _noMediaGraceSecondsText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
 
         public bool IsExpanded
         {
@@ -185,6 +238,7 @@ namespace DynamicIslandMedia.ViewModels
                     _isExpanded = value;
                     CancelCollapseTimer();
                     SyncTimelineUpdatesEnabled();
+                    SyncNoMediaGraceProgressTimer();
                     if (_isExpanded)
                     {
                         if (_isDormant)
@@ -501,6 +555,21 @@ namespace DynamicIslandMedia.ViewModels
             }
         }
 
+        public bool MusicOnlyFilterEnabled
+        {
+            get => _settings.MusicOnlyFilterEnabled;
+            set
+            {
+                if (_settings.MusicOnlyFilterEnabled != value)
+                {
+                    _settings.MusicOnlyFilterEnabled = value;
+                    _settings.Save();
+                    _mediaService.SetMusicOnlyFilterEnabled(value);
+                    OnPropertyChanged();
+                }
+            }
+        }
+
         public bool AutoExpandOnHover
         {
             get => _settings.AutoExpandOnHover;
@@ -619,6 +688,9 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     _volumePercent = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(EffectiveVolumePercent));
+                    OnPropertyChanged(nameof(VolumeSpeakerLevel));
+                    OnPropertyChanged(nameof(VolumeDisplayText));
                 }
             }
         }
@@ -632,9 +704,21 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     _isMuted = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(EffectiveVolumePercent));
+                    OnPropertyChanged(nameof(VolumeSpeakerLevel));
+                    OnPropertyChanged(nameof(VolumeDisplayText));
                 }
             }
         }
+
+        public int EffectiveVolumePercent => _isMuted ? 0 : _volumePercent;
+
+        public int VolumeSpeakerLevel =>
+            _isMuted || _volumePercent <= 0
+                ? 0
+                : (_volumePercent <= 33 ? 1 : (_volumePercent <= 66 ? 2 : 3));
+
+        public string VolumeDisplayText => _isMuted ? "0" : _volumePercent.ToString(CultureInfo.InvariantCulture);
 
         public bool IsVolumeHudVisible
         {
@@ -679,7 +763,10 @@ namespace DynamicIslandMedia.ViewModels
         {
             if (!_isMasterEnabled)
             {
-                _noMediaGraceTimer.Stop();
+                StopNoMediaGraceTimers();
+                _volumeHudTimer.Stop();
+                _isInteractingWithVolumeHud = false;
+                IsVolumeHudVisible = false;
                 if (IsExpanded) IsExpanded = false;
                 IsDormant = false;
                 IsVisible = false;
@@ -689,7 +776,9 @@ namespace DynamicIslandMedia.ViewModels
             if (HasMedia)
             {
                 _hasEverShownMedia = true;
-                _noMediaGraceTimer.Stop();
+                _lastMediaPrimaryColor = CurrentMedia.PrimaryColor;
+                _lastMediaSecondaryColor = CurrentMedia.SecondaryColor;
+                StopNoMediaGraceTimers();
                 IsDormant = false;
                 IsVisible = true;
             }
@@ -699,20 +788,29 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     if (!_noMediaGraceTimer.IsEnabled)
                     {
+                        _noMediaGraceStartUtc = DateTime.UtcNow;
+                        NoMediaGracePercent = 100.0;
+                        NoMediaGraceSecondsText = "15s";
                         _noMediaGraceTimer.Start();
+                        SyncNoMediaGraceProgressTimer();
                     }
                 }
                 else
                 {
-                    _noMediaGraceTimer.Stop();
-                    if (IsExpanded) IsExpanded = false;
+                    StopNoMediaGraceTimers();
                     if (_settings.ShowDateWhenIdle)
+                    {
+                        IsDormant = true;
+                        IsVisible = true;
+                    }
+                    else if (_isVolumeHudVisible)
                     {
                         IsDormant = true;
                         IsVisible = true;
                     }
                     else
                     {
+                        if (IsExpanded) IsExpanded = false;
                         IsDormant = false;
                         IsVisible = false;
                     }
@@ -725,6 +823,12 @@ namespace DynamicIslandMedia.ViewModels
             if (_isHiddenByFullscreen != hidden)
             {
                 _isHiddenByFullscreen = hidden;
+                if (hidden)
+                {
+                    _volumeHudTimer.Stop();
+                    _isInteractingWithVolumeHud = false;
+                    IsVolumeHudVisible = false;
+                }
                 SyncTimelineUpdatesEnabled();
             }
         }
@@ -733,6 +837,16 @@ namespace DynamicIslandMedia.ViewModels
         {
             _pendingLeaveCollapse = false;
             _collapseTimer.Stop();
+
+            // While the compact Elastic Volume HUD is active, hovering over the pill keeps it in pill mode
+            // so the user can smoothly click/drag volume or mute without expanding or moving the island.
+            if (IsVolumeHudVisible && !_isExpanded)
+            {
+                _isInteractingWithVolumeHud = true;
+                _volumeHudTimer.Stop();
+                return;
+            }
+
             if (_settings.AutoExpandOnHover && !_isExpanded && HasMedia)
             {
                 IsExpanded = true;
@@ -741,12 +855,21 @@ namespace DynamicIslandMedia.ViewModels
 
         public void OnMouseLeaveIsland()
         {
+            if (_isInteractingWithVolumeHud)
+            {
+                _isInteractingWithVolumeHud = false;
+                if (IsVolumeHudVisible)
+                {
+                    RestartVolumeHudTimer(1500);
+                }
+            }
+
             if (!IsExpanded)
             {
                 return;
             }
 
-            if (IsScrubbing || IsDraggingWindow)
+            if (IsScrubbing || IsDraggingWindow || IsVolumeHudVisible)
             {
                 _pendingLeaveCollapse = true;
                 _collapseTimer.Stop();
@@ -771,14 +894,100 @@ namespace DynamicIslandMedia.ViewModels
         public void AdjustVolumeByWheel(int wheelDelta)
         {
             if (wheelDelta == 0) return;
-
             float delta = (wheelDelta / 120.0f) * 0.02f;
-            var (volumePercent, isMuted) = _volumeService.AdjustMasterVolume(delta);
+            AdjustVolumeByStep(delta);
+        }
+
+        public void AdjustVolumeByStep(float delta)
+        {
+            if (!_isMasterEnabled || _isHiddenByFullscreen) return;
+            var (volumePercent, isMuted, boundaryNudge) = _volumeService.AdjustMasterVolumeWithFeedback(delta);
+            ApplyVolumeHudUpdate(volumePercent, isMuted, boundaryNudge);
+        }
+
+        public void SetVolumeByRatio(double ratio)
+        {
+            if (!_isMasterEnabled || _isHiddenByFullscreen) return;
+            var (volumePercent, isMuted) = _volumeService.SetMasterVolumeRatio(ratio);
+            ApplyVolumeHudUpdate(volumePercent, isMuted, boundaryNudge: 0);
+        }
+
+        public void ToggleMute()
+        {
+            if (!_isMasterEnabled || _isHiddenByFullscreen) return;
+            var (volumePercent, isMuted) = _volumeService.ToggleMute();
+            ApplyVolumeHudUpdate(volumePercent, isMuted, boundaryNudge: 0);
+        }
+
+        public void SetVolumeHudScrubbing(bool isScrubbing)
+        {
+            _isInteractingWithVolumeHud = isScrubbing || (IsCursorInsideIsland?.Invoke() == true && IsVolumeHudVisible && !_isExpanded);
+            if (_isInteractingWithVolumeHud)
+            {
+                _volumeHudTimer.Stop();
+            }
+            else if (IsVolumeHudVisible)
+            {
+                RestartVolumeHudTimer(1500);
+            }
+        }
+
+        private void OnExternalVolumeChanged(int volumePercent, bool isMuted)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                if (!_isMasterEnabled || _isHiddenByFullscreen)
+                {
+                    // Keep volume values silently synced while disabled or in fullscreen (Windows handles OSD natively)
+                    VolumePercent = volumePercent;
+                    IsMuted = isMuted;
+                    return;
+                }
+                ApplyVolumeHudUpdate(volumePercent, isMuted, boundaryNudge: 0);
+            });
+        }
+
+        private void OnDefaultDeviceVolumeSynced(int volumePercent, bool isMuted)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                VolumePercent = volumePercent;
+                IsMuted = isMuted;
+            });
+        }
+
+        private void ApplyVolumeHudUpdate(int volumePercent, bool isMuted, int boundaryNudge)
+        {
             VolumePercent = volumePercent;
             IsMuted = isMuted;
-
             IsVolumeHudVisible = true;
+            UpdatePresenceVisibility();
+
+            // Never let an in-flight collapse timer slam the Expanded card shut while Volume HUD is active;
+            // defer collapse until AFTER Volume HUD finishes its own timeout & retracts cleanly.
+            if (IsExpanded && (_collapseTimer.IsEnabled || IsCursorInsideIsland?.Invoke() != true))
+            {
+                _collapseTimer.Stop();
+                _pendingLeaveCollapse = true;
+            }
+
+            if (boundaryNudge != 0)
+            {
+                VolumeBoundaryNudge?.Invoke(boundaryNudge);
+            }
+
+            if (!_isInteractingWithVolumeHud)
+            {
+                RestartVolumeHudTimer(2200);
+            }
+        }
+
+        private void RestartVolumeHudTimer(int durationMs)
+        {
             _volumeHudTimer.Stop();
+            _volumeHudTimer.Interval = TimeSpan.FromMilliseconds(durationMs);
             _volumeHudTimer.Start();
         }
 
@@ -888,10 +1097,11 @@ namespace DynamicIslandMedia.ViewModels
 
         private void ResumePendingCollapseIfIdle()
         {
-            if (_pendingLeaveCollapse && !IsScrubbing && !IsDraggingWindow && IsExpanded)
+            if (_pendingLeaveCollapse && !IsScrubbing && !IsDraggingWindow && !IsVolumeHudVisible && IsExpanded)
             {
                 _pendingLeaveCollapse = false;
                 _collapseTimer.Stop();
+                _collapseTimer.Interval = GetCollapseDelay();
                 _collapseTimer.Start();
             }
         }
@@ -899,7 +1109,7 @@ namespace DynamicIslandMedia.ViewModels
         private void OnCollapseTimerTick(object? sender, EventArgs e)
         {
             _collapseTimer.Stop();
-            if (IsScrubbing || IsDraggingWindow)
+            if (IsScrubbing || IsDraggingWindow || IsVolumeHudVisible)
             {
                 _pendingLeaveCollapse = true;
                 return;
@@ -916,21 +1126,68 @@ namespace DynamicIslandMedia.ViewModels
 
         private void OnNoMediaGraceTimerTick(object? sender, EventArgs e)
         {
-            _noMediaGraceTimer.Stop();
+            StopNoMediaGraceTimers();
+            NoMediaGracePercent = 0.0;
+            NoMediaGraceSecondsText = "0s";
+
             if (!HasMedia && _isMasterEnabled)
             {
-                if (IsExpanded) IsExpanded = false;
                 if (_settings.ShowDateWhenIdle)
                 {
+                    // Keep IsExpanded intact so an open "No media" card transitions smoothly in-place
+                    // into the Monochrome Date card instead of slamming shut!
+                    RefreshDormantDateStrings();
                     IsDormant = true;
                     IsVisible = true;
                 }
                 else
                 {
+                    if (IsExpanded) IsExpanded = false;
                     IsDormant = false;
                     IsVisible = false;
                 }
             }
+        }
+
+        private void OnNoMediaGraceProgressTimerTick(object? sender, EventArgs e)
+        {
+            if (!_noMediaGraceTimer.IsEnabled)
+            {
+                _noMediaGraceProgressTimer.Stop();
+                return;
+            }
+
+            UpdateNoMediaGraceCountdown();
+        }
+
+        private void UpdateNoMediaGraceCountdown()
+        {
+            double elapsed = (DateTime.UtcNow - _noMediaGraceStartUtc).TotalSeconds;
+            double remaining = Math.Clamp(NoMediaGraceDurationSeconds - elapsed, 0.0, NoMediaGraceDurationSeconds);
+            NoMediaGracePercent = (remaining / NoMediaGraceDurationSeconds) * 100.0;
+            NoMediaGraceSecondsText = $"{Math.Ceiling(remaining):0}s";
+        }
+
+        private void SyncNoMediaGraceProgressTimer()
+        {
+            if (_noMediaGraceTimer.IsEnabled && _isExpanded)
+            {
+                UpdateNoMediaGraceCountdown();
+                if (!_noMediaGraceProgressTimer.IsEnabled)
+                {
+                    _noMediaGraceProgressTimer.Start();
+                }
+            }
+            else
+            {
+                _noMediaGraceProgressTimer.Stop();
+            }
+        }
+
+        private void StopNoMediaGraceTimers()
+        {
+            _noMediaGraceTimer.Stop();
+            _noMediaGraceProgressTimer.Stop();
         }
 
         private void OnDateRefreshTimerTick(object? sender, EventArgs e)
@@ -1031,7 +1288,21 @@ namespace DynamicIslandMedia.ViewModels
         private void OnVolumeHudTimerTick(object? sender, EventArgs e)
         {
             _volumeHudTimer.Stop();
+            if (_isInteractingWithVolumeHud) return;
+
             IsVolumeHudVisible = false;
+            UpdatePresenceVisibility();
+
+            // Sequential two-stage unwind: Volume pill retracts cleanly back into the left badge first (~260ms),
+            // then after a calm beat (650ms) the Expanded card collapses if the cursor is outside.
+            if (IsExpanded && !IsScrubbing && !IsDraggingWindow &&
+                (_pendingLeaveCollapse || IsCursorInsideIsland?.Invoke() != true))
+            {
+                _pendingLeaveCollapse = false;
+                _collapseTimer.Stop();
+                _collapseTimer.Interval = TimeSpan.FromMilliseconds(650);
+                _collapseTimer.Start();
+            }
         }
 
         public void ActivateMediaSource()
@@ -1107,13 +1378,14 @@ namespace DynamicIslandMedia.ViewModels
             _disposed = true;
 
             _collapseTimer.Stop();
-            _noMediaGraceTimer.Stop();
+            StopNoMediaGraceTimers();
             _settingsSaveTimer.Stop();
             _volumeHudTimer.Stop();
             _dateRefreshTimer.Stop();
 
             _collapseTimer.Tick -= OnCollapseTimerTick;
             _noMediaGraceTimer.Tick -= OnNoMediaGraceTimerTick;
+            _noMediaGraceProgressTimer.Tick -= OnNoMediaGraceProgressTimerTick;
             _settingsSaveTimer.Tick -= OnSettingsSaveTimerTick;
             _volumeHudTimer.Tick -= OnVolumeHudTimerTick;
             _dateRefreshTimer.Tick -= OnDateRefreshTimerTick;
@@ -1121,6 +1393,8 @@ namespace DynamicIslandMedia.ViewModels
             _mediaService.MediaChanged -= OnMediaChanged;
             _mediaService.TimelineUpdated -= OnTimelineUpdated;
             _powerStateService.PowerStateChanged -= OnPowerStateChanged;
+            _volumeService.ExternalVolumeChanged -= OnExternalVolumeChanged;
+            _volumeService.DefaultDeviceVolumeSynced -= OnDefaultDeviceVolumeSynced;
         }
     }
 }

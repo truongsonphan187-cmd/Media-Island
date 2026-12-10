@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -20,11 +21,29 @@ namespace DynamicIslandMedia.Services
 
         private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
         private GlobalSystemMediaTransportControlsSession? _currentSession;
+        private readonly Dictionary<string, GlobalSystemMediaTransportControlsSession> _watchedSessions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly MediaSourceFilterService _sourceFilter = new();
         private readonly SemaphoreSlim _updateLock = new(1, 1);
         private readonly DispatcherTimer _timelineTimer;
         private bool _timelineUpdatesEnabled;
         private TimeSpan _timelineBasePosition = TimeSpan.Zero;
+        private bool _musicOnlyFilterEnabled = true;
+        private MediaPlaybackInfo? _activeBrowserMusicGuard;
         private bool _disposed;
+
+        public bool MusicOnlyFilterEnabled => _musicOnlyFilterEnabled;
+
+        public void SetMusicOnlyFilterEnabled(bool enabled)
+        {
+            if (_musicOnlyFilterEnabled == enabled) return;
+            _musicOnlyFilterEnabled = enabled;
+            _sourceFilter.ClearCache();
+            if (!enabled)
+            {
+                _activeBrowserMusicGuard = null;
+            }
+            _ = EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
+        }
 
         // Album art & color cache keyed by (TrackCacheKey, ThumbnailSize, ThumbnailHash)
         private string? _cachedTrackKey;
@@ -57,7 +76,7 @@ namespace DynamicIslandMedia.Services
                 {
                     _sessionManager.CurrentSessionChanged += OnCurrentSessionChanged;
                     _sessionManager.SessionsChanged += OnSessionsChanged;
-                    await UpdateCurrentSessionAsync(GetBestSession(_sessionManager));
+                    await EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
                 }
             }
             catch (Exception ex)
@@ -66,80 +85,71 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        private static GlobalSystemMediaTransportControlsSession? GetBestSession(GlobalSystemMediaTransportControlsSessionManager? manager)
+        private void SyncWatchedSessionsLocked()
         {
-            if (manager == null) return null;
-            try
+            var manager = _sessionManager;
+            var latestByAppId = new Dictionary<string, GlobalSystemMediaTransportControlsSession>(StringComparer.OrdinalIgnoreCase);
+
+            if (manager != null)
             {
-                var current = manager.GetCurrentSession();
-                if (current != null)
+                try
                 {
-                    var currentInfo = current.GetPlaybackInfo();
-                    if (currentInfo != null && currentInfo.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
+                    var sessions = manager.GetSessions();
+                    if (sessions != null)
                     {
-                        return current;
+                        foreach (var s in sessions)
+                        {
+                            string appId = s.SourceAppUserModelId ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(appId) ||
+                                MediaSourceFilterService.IsIgnoredSystemOrChatApp(appId))
+                            {
+                                continue;
+                            }
+                            // Deduplicate by SourceAppUserModelId (WinRT GetSessions() creates fresh RCW proxies per call)
+                            latestByAppId[appId] = s;
+                        }
                     }
                 }
-
-                var sessions = manager.GetSessions();
-                if (sessions != null && sessions.Count > 0)
+                catch (Exception ex)
                 {
-                    GlobalSystemMediaTransportControlsSession? firstOpenSession = null;
-                    foreach (var s in sessions)
-                    {
-                        var info = s.GetPlaybackInfo();
-                        if (info == null || info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
-                            continue;
-
-                        if (info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                            return s;
-
-                        firstOpenSession ??= s;
-                    }
-                    return firstOpenSession ?? sessions[0];
+                    Debug.WriteLine($"[WindowsMediaService] SyncWatchedSessions error: {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[WindowsMediaService] GetBestSession error: {ex.Message}");
-            }
-            return null;
-        }
 
-        private async void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
-        {
-            if (_disposed) return;
-            try
+            // Unhook sessions whose SourceAppUserModelId disappeared
+            var removedKeys = new List<string>();
+            foreach (var kv in _watchedSessions)
             {
-                var session = GetBestSession(sender);
-                await UpdateCurrentSessionAsync(session);
+                if (!latestByAppId.ContainsKey(kv.Key))
+                {
+                    kv.Value.PlaybackInfoChanged -= OnWatchedSessionPlaybackChanged;
+                    kv.Value.MediaPropertiesChanged -= OnWatchedSessionMediaChanged;
+                    removedKeys.Add(kv.Key);
+                }
             }
-            catch (Exception ex)
+            foreach (string key in removedKeys)
             {
-                Debug.WriteLine($"[WindowsMediaService] CurrentSessionChanged error: {ex.Message}");
+                _watchedSessions.Remove(key);
             }
-        }
 
-        private async void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
-        {
-            if (_disposed) return;
-            try
+            // Hook newly appeared open sessions by stable SourceAppUserModelId (zero duplicate handlers!)
+            foreach (var kv in latestByAppId)
             {
-                var session = GetBestSession(sender);
-                await UpdateCurrentSessionAsync(session);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[WindowsMediaService] SessionsChanged error: {ex.Message}");
+                if (!_watchedSessions.ContainsKey(kv.Key))
+                {
+                    kv.Value.PlaybackInfoChanged += OnWatchedSessionPlaybackChanged;
+                    kv.Value.MediaPropertiesChanged += OnWatchedSessionMediaChanged;
+                    _watchedSessions[kv.Key] = kv.Value;
+                }
             }
         }
 
-        private void SwitchSessionLocked(GlobalSystemMediaTransportControlsSession? newSession)
+        private void SwitchTimelineSessionLocked(GlobalSystemMediaTransportControlsSession? newSession)
         {
+            if (_currentSession == newSession) return;
+
             if (_currentSession != null)
             {
-                _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-                _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
                 _currentSession.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
             }
 
@@ -147,49 +157,32 @@ namespace DynamicIslandMedia.Services
 
             if (_currentSession != null)
             {
-                _currentSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
-                _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
                 _currentSession.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
             }
         }
 
-        private async Task UpdateCurrentSessionAsync(GlobalSystemMediaTransportControlsSession? newSession)
+        private async void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
         {
             if (_disposed) return;
-            try
-            {
-                await _updateLock.WaitAsync();
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-
-            try
-            {
-                if (_disposed) return;
-                SwitchSessionLocked(newSession);
-                await RefreshMediaLockedAsync(retryCount: 0, checkThumbnailStream: true);
-            }
-            finally
-            {
-                if (!_disposed)
-                {
-                    _updateLock.Release();
-                }
-            }
+            await EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
         }
 
-        private async void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
+        private async void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
         {
-            if (_disposed || sender != _currentSession) return;
-            await RefreshMediaInternalAsync(checkThumbnailStream: false);
+            if (_disposed) return;
+            await EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
         }
 
-        private async void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+        private async void OnWatchedSessionPlaybackChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
         {
-            if (_disposed || sender != _currentSession) return;
-            await RefreshMediaInternalAsync(checkThumbnailStream: true);
+            if (_disposed) return;
+            await EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: sender != _currentSession);
+        }
+
+        private async void OnWatchedSessionMediaChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
+        {
+            if (_disposed) return;
+            await EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
         }
 
         private async void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
@@ -219,9 +212,9 @@ namespace DynamicIslandMedia.Services
         }
 
         public Task RefreshMediaAsync()
-            => RefreshMediaInternalAsync(checkThumbnailStream: true);
+            => EvaluateAndRefreshBestSessionAsync(checkThumbnailStream: true);
 
-        private async Task RefreshMediaInternalAsync(bool checkThumbnailStream)
+        private async Task EvaluateAndRefreshBestSessionAsync(bool checkThumbnailStream)
         {
             if (_disposed) return;
             try
@@ -236,7 +229,11 @@ namespace DynamicIslandMedia.Services
             try
             {
                 if (_disposed) return;
-                await RefreshMediaLockedAsync(retryCount: 0, checkThumbnailStream);
+                await EvaluateAndRefreshBestSessionLockedAsync(checkThumbnailStream);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WindowsMediaService] EvaluateAndRefresh error: {ex.Message}");
             }
             finally
             {
@@ -247,88 +244,252 @@ namespace DynamicIslandMedia.Services
             }
         }
 
-        private async Task RefreshMediaLockedAsync(int retryCount, bool checkThumbnailStream)
+        private sealed class EvaluatedSessionCandidate
+        {
+            public required GlobalSystemMediaTransportControlsSession Session { get; init; }
+            public required MediaPlaybackInfo Info { get; init; }
+            public Windows.Storage.Streams.IRandomAccessStreamReference? Thumbnail { get; init; }
+            public TimeSpan BasePosition { get; init; }
+            public bool IsCurrent { get; init; }
+            public bool IsDedicatedMusic { get; init; }
+            public bool IsBrowser { get; init; }
+            public bool IsPlaying => Info.IsPlaying;
+        }
+
+        private bool IsActiveBrowserGuardStillValid(string browserAppId)
+        {
+            var guard = _activeBrowserMusicGuard;
+            if (guard == null || !guard.IsPlaying) return false;
+            if (!string.Equals(guard.SourceAppId, browserAppId, StringComparison.OrdinalIgnoreCase)) return false;
+
+            if (guard.Duration >= TimeSpan.FromSeconds(15))
+            {
+                var est = ComputeExtrapolatedPosition(
+                    guard.Position,
+                    guard.TimelineLastUpdatedTime,
+                    guard.PlaybackRate,
+                    guard.Duration);
+                return est < guard.Duration - TimeSpan.FromSeconds(1);
+            }
+
+            return (DateTimeOffset.UtcNow - guard.TimelineLastUpdatedTime) < TimeSpan.FromMinutes(10);
+        }
+
+        private async Task EvaluateAndRefreshBestSessionLockedAsync(bool checkThumbnailStream)
         {
             if (_disposed) return;
 
-            if (_currentSession == null)
+            SyncWatchedSessionsLocked();
+
+            if (_sessionManager == null || _watchedSessions.Count == 0)
             {
-                _timelineBasePosition = TimeSpan.Zero;
-                _timelineTimer.Stop();
-                ClearArtworkCache();
-                CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
-                MediaChanged?.Invoke(this, CurrentMedia);
+                _activeBrowserMusicGuard = null;
+                SwitchTimelineSessionLocked(null);
+                EmitNoActiveSessionIfChanged();
                 return;
             }
 
-            try
-            {
-                var session = _currentSession;
-                var playbackInfo = session.GetPlaybackInfo();
-                var mediaProps = await session.TryGetMediaPropertiesAsync();
-                var timeline = session.GetTimelineProperties();
+            string? winCurrentAppId = null;
+            try { winCurrentAppId = _sessionManager.GetCurrentSession()?.SourceAppUserModelId; } catch { }
 
-                // If session is closed, switch inline to an alternate open session without re-entering _updateLock
-                if (playbackInfo == null || playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
+            string? currentActiveAppId = _currentSession?.SourceAppUserModelId;
+            var allowedCandidates = new List<EvaluatedSessionCandidate>(_watchedSessions.Count);
+            bool sawGuardedBrowserClipPlaying = false;
+            GlobalSystemMediaTransportControlsSession? guardedBrowserSession = null;
+
+            foreach (var session in _watchedSessions.Values)
+            {
+                try
                 {
-                    if (retryCount < MaxClosedSessionRetries && _sessionManager != null)
+                    var playbackInfo = session.GetPlaybackInfo();
+                    if (playbackInfo == null ||
+                        playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed)
                     {
-                        var altSession = GetBestSession(_sessionManager);
-                        if (altSession != null && altSession != _currentSession)
-                        {
-                            SwitchSessionLocked(altSession);
-                            await RefreshMediaLockedAsync(retryCount + 1, checkThumbnailStream: true);
-                            return;
-                        }
+                        continue;
                     }
 
-                    _timelineBasePosition = TimeSpan.Zero;
-                    _timelineTimer.Stop();
-                    ClearArtworkCache();
-                    CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
-                    MediaChanged?.Invoke(this, CurrentMedia);
+                    string rawAppId = session.SourceAppUserModelId ?? string.Empty;
+                    bool isDedicated = MediaSourceFilterService.IsDedicatedMusicApp(rawAppId);
+                    bool isBrowser = MediaSourceFilterService.IsBrowserApp(rawAppId);
+
+                    var mediaProps = await session.TryGetMediaPropertiesAsync();
+                    var timeline = session.GetTimelineProperties();
+
+                    bool isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    var duration = timeline != null && timeline.EndTime > timeline.StartTime
+                        ? timeline.EndTime - timeline.StartTime
+                        : TimeSpan.Zero;
+                    var basePosition = timeline?.Position ?? TimeSpan.Zero;
+                    var lastUpdated = timeline != null && timeline.LastUpdatedTime != default
+                        ? timeline.LastUpdatedTime
+                        : DateTimeOffset.UtcNow;
+                    var playbackRate = playbackInfo.PlaybackRate ?? 1.0;
+
+                    var info = new MediaPlaybackInfo
+                    {
+                        HasActiveSession = true,
+                        Title = mediaProps?.Title ?? string.Empty,
+                        Artist = mediaProps?.Artist ?? string.Empty,
+                        AlbumTitle = mediaProps?.AlbumTitle ?? string.Empty,
+                        SourceAppId = rawAppId,
+                        IsPlaying = isPlaying,
+                        PlaybackStatus = playbackInfo.PlaybackStatus,
+                        Duration = duration,
+                        TimelineLastUpdatedTime = lastUpdated,
+                        PlaybackRate = playbackRate,
+                        Position = isPlaying && duration > TimeSpan.Zero
+                            ? ComputeExtrapolatedPosition(basePosition, lastUpdated, playbackRate, duration)
+                            : ClampPosition(basePosition, duration)
+                    };
+
+                    bool hasGuard = isBrowser && IsActiveBrowserGuardStillValid(rawAppId);
+
+                    // ZERO-FLASH PRE-UI FILTER (UIA runs on background MTA thread, never blocking WPF UI/hooks)
+                    bool allowed = await _sourceFilter.ShouldAllowTrackAsync(
+                        rawAppId,
+                        info.FriendlyAppName,
+                        info.Title,
+                        info.Artist,
+                        info.AlbumTitle,
+                        info.Duration,
+                        info.IsPlaying,
+                        _musicOnlyFilterEnabled,
+                        hasGuard);
+
+                    if (!allowed)
+                    {
+                        // Only hold the browser music guard if a blocked social/web clip is actively playing
+                        // in the same browser (NOT when the user closed/paused their music!)
+                        if (hasGuard && isPlaying)
+                        {
+                            sawGuardedBrowserClipPlaying = true;
+                            guardedBrowserSession = session;
+                        }
+                        continue;
+                    }
+
+                    bool isWinCurrent = !string.IsNullOrEmpty(winCurrentAppId) &&
+                                        string.Equals(rawAppId, winCurrentAppId, StringComparison.OrdinalIgnoreCase);
+
+                    allowedCandidates.Add(new EvaluatedSessionCandidate
+                    {
+                        Session = session,
+                        Info = info,
+                        Thumbnail = mediaProps?.Thumbnail,
+                        BasePosition = basePosition,
+                        IsCurrent = isWinCurrent,
+                        IsDedicatedMusic = isDedicated,
+                        IsBrowser = isBrowser
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[WindowsMediaService] Candidate evaluation error: {ex.Message}");
+                }
+            }
+
+            if (allowedCandidates.Count == 0)
+            {
+                // If a real browser music track was actively playing and a Facebook/TikTok clip in another
+                // tab temporarily hijacked the browser's SMTC metadata, keep the valid playing music card
+                // running smoothly with ZERO drop or flash!
+                if (_musicOnlyFilterEnabled && sawGuardedBrowserClipPlaying && _activeBrowserMusicGuard != null)
+                {
+                    SwitchTimelineSessionLocked(guardedBrowserSession);
                     return;
                 }
 
-                var isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                var duration = timeline != null && timeline.EndTime > timeline.StartTime
-                    ? timeline.EndTime - timeline.StartTime
-                    : TimeSpan.Zero;
-                var basePosition = timeline?.Position ?? TimeSpan.Zero;
-                var lastUpdated = timeline != null && timeline.LastUpdatedTime != default
-                    ? timeline.LastUpdatedTime
-                    : DateTimeOffset.UtcNow;
-                var playbackRate = playbackInfo.PlaybackRate ?? 1.0;
-
-                _timelineBasePosition = basePosition;
-
-                var info = new MediaPlaybackInfo
-                {
-                    HasActiveSession = true,
-                    Title = mediaProps?.Title ?? string.Empty,
-                    Artist = mediaProps?.Artist ?? string.Empty,
-                    AlbumTitle = mediaProps?.AlbumTitle ?? string.Empty,
-                    SourceAppId = session.SourceAppUserModelId ?? string.Empty,
-                    IsPlaying = isPlaying,
-                    PlaybackStatus = playbackInfo.PlaybackStatus,
-                    Duration = duration,
-                    TimelineLastUpdatedTime = lastUpdated,
-                    PlaybackRate = playbackRate,
-                    Position = isPlaying && duration > TimeSpan.Zero
-                        ? ComputeExtrapolatedPosition(basePosition, lastUpdated, playbackRate, duration)
-                        : ClampPosition(basePosition, duration)
-                };
-
-                await PopulateAlbumArtAndColorsAsync(info, mediaProps?.Thumbnail, checkThumbnailStream);
-
-                CurrentMedia = info;
-                UpdateTimelineTimerState();
-                MediaChanged?.Invoke(this, CurrentMedia);
+                _activeBrowserMusicGuard = null;
+                SwitchTimelineSessionLocked(null);
+                EmitNoActiveSessionIfChanged();
+                return;
             }
-            catch (Exception ex)
+
+            EvaluatedSessionCandidate winner = SelectWinningCandidate(allowedCandidates, currentActiveAppId);
+            SwitchTimelineSessionLocked(winner.Session);
+            _timelineBasePosition = winner.BasePosition;
+
+            await PopulateAlbumArtAndColorsAsync(winner.Info, winner.Thumbnail, checkThumbnailStream);
+
+            // Update active browser music guard so scrolling past social reels won't drop playing music
+            if (winner.IsBrowser && winner.Info.IsPlaying && winner.Info.HasMedia)
             {
-                Debug.WriteLine($"[WindowsMediaService] RefreshMedia error: {ex.Message}");
+                _activeBrowserMusicGuard = winner.Info;
             }
+            else if (winner.IsDedicatedMusic || !winner.Info.IsPlaying)
+            {
+                if (!winner.IsBrowser || !winner.Info.IsPlaying)
+                {
+                    _activeBrowserMusicGuard = null;
+                }
+            }
+
+            CurrentMedia = winner.Info;
+            UpdateTimelineTimerState();
+            MediaChanged?.Invoke(this, CurrentMedia);
+        }
+
+        private static EvaluatedSessionCandidate SelectWinningCandidate(
+            List<EvaluatedSessionCandidate> candidates,
+            string? currentActiveAppId)
+        {
+            // 1. Sticky playing dedicated music app (never let a browser video steal focus from playing ytm-rs/Spotify)
+            if (!string.IsNullOrEmpty(currentActiveAppId))
+            {
+                var stickyMusic = candidates.Find(c =>
+                    c.IsPlaying && c.IsDedicatedMusic &&
+                    string.Equals(c.Info.SourceAppId, currentActiveAppId, StringComparison.OrdinalIgnoreCase));
+                if (stickyMusic != null) return stickyMusic;
+            }
+
+            // 2. Any playing dedicated music app (prefer Windows current session)
+            var playingDedicated = candidates.Find(c => c.IsPlaying && c.IsDedicatedMusic && c.IsCurrent)
+                                ?? candidates.Find(c => c.IsPlaying && c.IsDedicatedMusic);
+            if (playingDedicated != null) return playingDedicated;
+
+            // 3. Sticky playing browser music session
+            if (!string.IsNullOrEmpty(currentActiveAppId))
+            {
+                var stickyBrowser = candidates.Find(c =>
+                    c.IsPlaying &&
+                    string.Equals(c.Info.SourceAppId, currentActiveAppId, StringComparison.OrdinalIgnoreCase));
+                if (stickyBrowser != null) return stickyBrowser;
+            }
+
+            // 4. Any playing allowed session (verified browser music tab)
+            var playingAny = candidates.Find(c => c.IsPlaying && c.IsCurrent)
+                          ?? candidates.Find(c => c.IsPlaying);
+            if (playingAny != null) return playingAny;
+
+            // 5. Nothing playing: prefer previously active dedicated music app if still open
+            if (!string.IsNullOrEmpty(currentActiveAppId))
+            {
+                var stickyPausedMusic = candidates.Find(c =>
+                    c.IsDedicatedMusic &&
+                    string.Equals(c.Info.SourceAppId, currentActiveAppId, StringComparison.OrdinalIgnoreCase));
+                if (stickyPausedMusic != null) return stickyPausedMusic;
+            }
+
+            // 6. Prefer Windows current session if allowed, else dedicated music app, else first allowed
+            return candidates.Find(c => c.IsCurrent)
+                ?? candidates.Find(c => c.IsDedicatedMusic)
+                ?? candidates[0];
+        }
+
+        private void EmitNoActiveSessionIfChanged()
+        {
+            _timelineBasePosition = TimeSpan.Zero;
+            _timelineTimer.Stop();
+
+            if (!CurrentMedia.HasActiveSession && !CurrentMedia.HasMedia)
+            {
+                // Already cleanly idle/dormant — do NOT emit redundant events (0ms flash!)
+                return;
+            }
+
+            ClearArtworkCache();
+            CurrentMedia = new MediaPlaybackInfo { HasActiveSession = false };
+            MediaChanged?.Invoke(this, CurrentMedia);
         }
 
         private async Task PopulateAlbumArtAndColorsAsync(
@@ -658,10 +819,15 @@ namespace DynamicIslandMedia.Services
             _timelineTimer.Stop();
             _timelineTimer.Tick -= OnTimelineTimerTick;
 
+            foreach (var s in _watchedSessions.Values)
+            {
+                s.PlaybackInfoChanged -= OnWatchedSessionPlaybackChanged;
+                s.MediaPropertiesChanged -= OnWatchedSessionMediaChanged;
+            }
+            _watchedSessions.Clear();
+
             if (_currentSession != null)
             {
-                _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-                _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
                 _currentSession.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
                 _currentSession = null;
             }

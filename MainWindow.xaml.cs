@@ -46,6 +46,7 @@ namespace DynamicIslandMedia
         private readonly FullscreenDetectionService _fullscreenDetector;
         private readonly TaskbarOverlayGuardService _taskbarGuard;
         private readonly WindowsThemeService _themeService;
+        private readonly VolumeKeyHookService _volumeKeyHook;
         private IslandAnimationController? _animController;
 
         private IntPtr _hwnd;
@@ -59,6 +60,7 @@ namespace DynamicIslandMedia
         private double _dragStartWindowLeft;
         private double _dragStartWindowTop;
         private bool _isScrubbingUi;
+        private bool _isScrubbingVolume;
         private bool _isSeekHovered;
         private double _lastSquigglyTrackWidth;
         private int _seekTooltipGeneration;
@@ -90,11 +92,15 @@ namespace DynamicIslandMedia
             _taskbarGuard = new TaskbarOverlayGuardService(() => _hwnd, Dispatcher);
             _themeService = new WindowsThemeService();
             _themeService.LightThemeChanged += ThemeService_LightThemeChanged;
+            _volumeKeyHook = new VolumeKeyHookService();
+            _volumeKeyHook.VolumeStepRequested += VolumeKeyHook_VolumeStepRequested;
+            _volumeKeyHook.MuteToggleRequested += VolumeKeyHook_MuteToggleRequested;
 
             Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
             _viewModel.RequestResetPosition += OnRequestResetPosition;
+            _viewModel.VolumeBoundaryNudge += OnVolumeBoundaryNudge;
         }
 
         private static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex) =>
@@ -258,8 +264,33 @@ namespace DynamicIslandMedia
                 WaveBar2 = WaveBar2,
                 WaveBar3 = WaveBar3,
                 WaveBar4 = WaveBar4,
-                VolumeHudBorder = VolumeHudBorder
+                VolumeHudBorder = VolumeHudBorder,
+                VolumeHudScale = VolumeHudScale,
+                VolumeForegroundBrush = VolumeForegroundBrush,
+                VolumeTrackBrush = VolumeTrackBrush,
+                VolumeHudNudgeTranslate = VolumeHudNudgeTranslate,
+                MediaAppBadge = MediaAppBadge,
+                MediaAppBadgeScale = MediaAppBadgeScale,
+                NoMediaBadge = NoMediaBadge,
+                NoMediaBadgeScale = NoMediaBadgeScale,
+                DormantDateBadge = DormantDateBadge,
+                DormantDateBadgeScale = DormantDateBadgeScale,
+                MediaExpandedGrid = MediaExpandedGrid,
+                MediaExpandedScale = MediaExpandedScale,
+                NoMediaExpandedGrid = NoMediaExpandedGrid,
+                NoMediaExpandedScale = NoMediaExpandedScale,
+                DormantExpandedGrid = DormantExpandedGrid,
+                DormantExpandedScale = DormantExpandedScale,
+                NoMediaDotStop1 = NoMediaDotStop1,
+                NoMediaDotStop2 = NoMediaDotStop2,
+                NoMediaVinylStop1 = NoMediaVinylStop1,
+                NoMediaVinylStop2 = NoMediaVinylStop2,
+                NoMediaSleeveStop1 = NoMediaSleeveStop1,
+                NoMediaSleeveStop2 = NoMediaSleeveStop2,
+                NoMediaEbbStop1 = NoMediaEbbStop1,
+                NoMediaEbbStop2 = NoMediaEbbStop2
             });
+            SyncVolumeKeyHook();
 
             if (_viewModel.IsPinned && _settings.PinnedLeft.HasValue && _settings.PinnedTop.HasValue)
             {
@@ -322,14 +353,18 @@ namespace DynamicIslandMedia
             SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
             _fullscreenDetector.FullscreenChanged -= FullscreenDetector_FullscreenChanged;
             _themeService.LightThemeChanged -= ThemeService_LightThemeChanged;
+            _volumeKeyHook.VolumeStepRequested -= VolumeKeyHook_VolumeStepRequested;
+            _volumeKeyHook.MuteToggleRequested -= VolumeKeyHook_MuteToggleRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _viewModel.RequestResetPosition -= OnRequestResetPosition;
+            _viewModel.VolumeBoundaryNudge -= OnVolumeBoundaryNudge;
             _viewModel.IsCursorInsideIsland = null;
 
             _hwndSource?.RemoveHook(WndProc);
             _hwndSource = null;
 
             _animController?.StopAll();
+            _volumeKeyHook.Dispose();
             _taskbarGuard.Dispose();
             _themeService.Dispose();
             _fullscreenDetector.Dispose();
@@ -348,11 +383,26 @@ namespace DynamicIslandMedia
             _taskbarGuard.SetActive(active, includeTaskbar: _viewModel.AllowTaskbarOverlay);
         }
 
+        private void SyncVolumeKeyHook(bool forceReinstall = false)
+        {
+            // Only intercept hardware volume keys when the Island is actively enabled AND not hidden by fullscreen.
+            // Whenever temporarily disabled (Tray toggle or Fullscreen), unhook completely so Windows' native OSD returns!
+            bool shouldIntercept = _viewModel.IsMasterEnabled && !_isHiddenByFullscreen;
+            _volumeKeyHook.SetEnabled(shouldIntercept, forceReinstall);
+        }
+
         private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason == SessionSwitchReason.SessionUnlock && _taskbarGuard.IsActive)
+            if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
-                Dispatcher.BeginInvoke(() => _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true));
+                Dispatcher.BeginInvoke(() =>
+                {
+                    SyncVolumeKeyHook(forceReinstall: true);
+                    if (_taskbarGuard.IsActive)
+                    {
+                        _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
+                    }
+                });
             }
         }
 
@@ -516,6 +566,7 @@ namespace DynamicIslandMedia
             {
                 _isHiddenByFullscreen = isFullscreen;
                 _viewModel.SetHiddenByFullscreen(isFullscreen);
+                SyncVolumeKeyHook();
                 _animController?.AnimateVisibility(_viewModel.IsVisible, _isHiddenByFullscreen);
                 SyncTaskbarOverlayGuard();
                 _animController?.SyncActiveAnimations(
@@ -553,6 +604,16 @@ namespace DynamicIslandMedia
                             _isHiddenByFullscreen,
                             _viewModel.IsExpanded,
                             _viewModel.IsPlaying);
+                        if (_viewModel.IsVolumeHudVisible)
+                        {
+                            _animController?.AnimateVolumeHud(
+                                true,
+                                _viewModel.EffectiveVolumePercent,
+                                _viewModel.IsExpanded,
+                                _viewModel.HasMedia,
+                                _viewModel.IsDormant,
+                                _themeService.IsLightTheme);
+                        }
                         break;
 
                     case nameof(MainViewModel.IsPlaying):
@@ -603,6 +664,7 @@ namespace DynamicIslandMedia
 
                     case nameof(MainViewModel.IsMasterEnabled):
                         _fullscreenDetector.SetEnabled(_viewModel.IsMasterEnabled);
+                        SyncVolumeKeyHook();
                         SyncTaskbarOverlayGuard();
                         if (_viewModel.IsMasterEnabled && !_viewModel.IsPinned && _hasCustomPosition)
                         {
@@ -691,7 +753,24 @@ namespace DynamicIslandMedia
                         break;
 
                     case nameof(MainViewModel.IsVolumeHudVisible):
-                        _animController?.AnimateVolumeHud(_viewModel.IsVolumeHudVisible);
+                        _animController?.AnimateVolumeHud(
+                            _viewModel.IsVolumeHudVisible,
+                            _viewModel.EffectiveVolumePercent,
+                            _viewModel.IsExpanded,
+                            _viewModel.HasMedia,
+                            _viewModel.IsDormant,
+                            _themeService.IsLightTheme);
+                        break;
+
+                    case nameof(MainViewModel.EffectiveVolumePercent):
+                        if (_viewModel.IsVolumeHudVisible)
+                        {
+                            _animController?.UpdateElasticVolumeWidth(
+                                _viewModel.EffectiveVolumePercent,
+                                _viewModel.IsExpanded,
+                                _viewModel.HasMedia,
+                                _viewModel.IsDormant);
+                        }
                         break;
                 }
             });
@@ -928,6 +1007,14 @@ namespace DynamicIslandMedia
 
         private void IslandHitBox_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            // While the compact Elastic Volume HUD is active, keep it strictly in pill mode
+            // (never expand or drag-move the island while the user is adjusting volume)
+            if (_viewModel.IsVolumeHudVisible && !_viewModel.IsExpanded)
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (!_viewModel.IsExpanded)
             {
                 _viewModel.IsExpanded = true;
@@ -1026,6 +1113,99 @@ namespace DynamicIslandMedia
             _viewModel.CancelCollapseTimer();
             AnimateAlbumArtScale(0.94, 70, bounceBackTo: AlbumArtBorder.IsMouseOver ? 1.035 : 1.0);
             _viewModel.ActivateMediaSource();
+        }
+
+        private void VolumeKeyHook_VolumeStepRequested(float delta)
+        {
+            Dispatcher.BeginInvoke(() => _viewModel.AdjustVolumeByStep(delta));
+        }
+
+        private void VolumeKeyHook_MuteToggleRequested()
+        {
+            Dispatcher.BeginInvoke(() => _viewModel.ToggleMute());
+        }
+
+        private void OnVolumeBoundaryNudge(int direction)
+        {
+            Dispatcher.BeginInvoke(() => _animController?.PlayVolumeBoundaryNudge(direction));
+        }
+
+        private void VolumeMuteHitArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            _viewModel.ToggleMute();
+        }
+
+        private void VolumeHudBorder_MouseEnter(object sender, MouseEventArgs e)
+        {
+            if (_viewModel.IsVolumeHudVisible)
+            {
+                _viewModel.SetVolumeHudScrubbing(true);
+            }
+        }
+
+        private void VolumeHudBorder_MouseLeave(object sender, MouseEventArgs e)
+        {
+            if (!_isScrubbingVolume)
+            {
+                _viewModel.SetVolumeHudScrubbing(false);
+            }
+        }
+
+        private void VolumeTrackHitArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            _isScrubbingVolume = true;
+            _viewModel.SetVolumeHudScrubbing(true);
+            VolumeTrackHitArea.CaptureMouse();
+            ApplyVolumeFromTrackPointer(e);
+        }
+
+        private void VolumeTrackHitArea_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isScrubbingVolume) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndVolumeScrub();
+                return;
+            }
+            ApplyVolumeFromTrackPointer(e);
+        }
+
+        private void VolumeTrackHitArea_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isScrubbingVolume) return;
+            e.Handled = true;
+            ApplyVolumeFromTrackPointer(e);
+            EndVolumeScrub();
+        }
+
+        private void VolumeTrackHitArea_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_isScrubbingVolume)
+            {
+                EndVolumeScrub();
+            }
+        }
+
+        private void ApplyVolumeFromTrackPointer(MouseEventArgs e)
+        {
+            double width = VolumeTrackHitArea.ActualWidth;
+            if (width <= 1.0) return;
+            double x = e.GetPosition(VolumeTrackHitArea).X;
+            double ratio = Math.Clamp(x / width, 0.0, 1.0);
+            _viewModel.SetVolumeByRatio(ratio);
+        }
+
+        private void EndVolumeScrub()
+        {
+            if (!_isScrubbingVolume) return;
+            _isScrubbingVolume = false;
+            if (VolumeTrackHitArea.IsMouseCaptured)
+            {
+                VolumeTrackHitArea.ReleaseMouseCapture();
+            }
+            _viewModel.SetVolumeHudScrubbing(false);
         }
 
         private void AnimateAlbumArtScale(double target, int durationMs, double? bounceBackTo = null)

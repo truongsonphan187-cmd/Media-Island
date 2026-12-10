@@ -47,7 +47,9 @@ namespace DynamicIslandMedia.Models
             {
                 if (string.IsNullOrWhiteSpace(SourceAppId)) return "Now Playing";
                 var id = SourceAppId.ToLowerInvariant();
+                if (id.Contains("ytm")) return "YouTube Music";
                 if (id.Contains("spotify")) return "Spotify";
+                if (id.Contains("soundcloud")) return "SoundCloud";
                 if (id.Contains("chrome")) return "Chrome";
                 if (id.Contains("msedge") || id.Contains("edge")) return "Microsoft Edge";
                 if (id.Contains("firefox")) return "Firefox";

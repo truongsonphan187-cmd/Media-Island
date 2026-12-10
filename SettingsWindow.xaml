@@ -678,6 +678,18 @@
 
                         <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
 
+                        <CheckBox Content="Music apps &amp; music sites only"
+                                  IsChecked="{Binding MusicOnlyFilterEnabled, Mode=TwoWay}"
+                                  Style="{StaticResource FluentToggleSwitchStyle}"/>
+
+                        <TextBlock Text="Silently blocks Facebook, TikTok, Instagram, Threads, Shorts, and random web clips with zero flicker."
+                                   Foreground="#9CA3AF"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Margin="2,5,2,0"/>
+
+                        <Border Height="1" Background="#14FFFFFF" Margin="0,12"/>
+
                         <CheckBox Content="Launch on Windows startup"
                                   IsChecked="{Binding StartWithWindows, Mode=TwoWay}"
                                   Style="{StaticResource FluentToggleSwitchStyle}"/>
