@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -64,6 +65,14 @@ namespace DynamicIslandMedia
         private bool _isSeekHovered;
         private double _lastSquigglyTrackWidth;
         private int _seekTooltipGeneration;
+        private double _displayedProgressRatio = -1.0;
+        private bool _isProgressSmoothingActive;
+        private long _lastProgressSmoothTimestamp;
+        private double _lastLeftTaperRimWidth = -1.0;
+        private bool _lastKnownHasMedia;
+        private string? _lastAnimatedTrackKey;
+        private int _pendingTrackDirection = 1;
+        private long _pendingTrackDirectionTick;
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)]
         private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
@@ -154,15 +163,15 @@ namespace DynamicIslandMedia
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            if (LiquidGlowOuterPath != null && LiquidGlowBloomPath != null)
-            {
-                LiquidGlowOuterPath.Stroke = LiquidGlowBloomPath.Stroke;
-            }
-
             if (NotchShellStrokePath != null && IslandBorder != null)
             {
                 NotchShellStrokePath.Stroke = IslandBorder.BorderBrush;
             }
+
+            _lastKnownHasMedia = _viewModel.HasMedia;
+            _lastAnimatedTrackKey = _viewModel.HasMedia && !string.IsNullOrWhiteSpace(_viewModel.TrackTitle)
+                ? $"{_viewModel.TrackTitle}|{_viewModel.ArtistName}"
+                : null;
 
             _animController = new IslandAnimationController(new IslandAnimationTargets
             {
@@ -174,6 +183,8 @@ namespace DynamicIslandMedia
                 BottomHoverBuffer = BottomHoverBuffer,
                 IslandContentClip = IslandContentClip,
                 CompactContentGrid = CompactContentGrid,
+                MediaPillContent = MediaPillContent,
+                MediaPillScale = MediaPillScale,
                 IdlePillContent = IdlePillContent,
                 IdleContentScale = IdleContentScale,
                 DormantPillContent = DormantPillContent,
@@ -204,25 +215,14 @@ namespace DynamicIslandMedia
                 SeekFillStop1 = SeekFillStop1,
                 SeekFillStop2 = SeekFillStop2,
                 SeekFillStop3 = SeekFillStop3,
-                SeekFillStop4 = SeekFillStop4,
-                SeekFillStop5 = SeekFillStop5,
-                SeekFillStop6 = SeekFillStop6,
-                SeekFillStop7 = SeekFillStop7,
                 SeekBackStop1 = SeekBackStop1,
                 SeekBackStop2 = SeekBackStop2,
                 SeekBackStop3 = SeekBackStop3,
-                SeekBackStop4 = SeekBackStop4,
-                SeekBackStop5 = SeekBackStop5,
-                SeekHaloStop1 = SeekHaloStop1,
-                SeekHaloStop2 = SeekHaloStop2,
-                SeekHaloStop3 = SeekHaloStop3,
-                SeekHaloStop4 = SeekHaloStop4,
-                SeekHaloStop5 = SeekHaloStop5,
-                SeekRimStop1 = SeekRimStop1,
-                SeekRimStop2 = SeekRimStop2,
-                SeekRimStop3 = SeekRimStop3,
-                SeekRimStop4 = SeekRimStop4,
-                SeekRimStop5 = SeekRimStop5,
+                SeekBackRimStop1 = SeekBackRimStop1,
+                SeekBackRimStop2 = SeekBackRimStop2,
+                SeekBackRimStop3 = SeekBackRimStop3,
+                SeekFloorStop1 = SeekFloorStop1,
+                SeekFloorStop2 = SeekFloorStop2,
                 FlatSeekFillStop1 = FlatSeekFillStop1,
                 FlatSeekFillStop2 = FlatSeekFillStop2,
                 FlatSeekFillStop3 = FlatSeekFillStop3,
@@ -245,6 +245,20 @@ namespace DynamicIslandMedia
                 LiquidBackPhaseTranslate = LiquidBackPhaseTranslate,
                 FlatPlayedBar = FlatPlayedBar,
                 FlatPlayedGlow = FlatPlayedGlow,
+                CompactAlbumArtHost = CompactAlbumArtHost,
+                CompactArtSwitchScale = CompactArtSwitchScale,
+                CompactArtSwitchTranslate = CompactArtSwitchTranslate,
+                CompactTrackTitleText = CompactTrackTitleText,
+                CompactTitleSwitchTranslate = CompactTitleSwitchTranslate,
+                CompactArtistText = CompactArtistText,
+                CompactArtistSwitchTranslate = CompactArtistSwitchTranslate,
+                ExpandedAlbumArtInner = ExpandedAlbumArtInner,
+                ExpandedArtSwitchScale = ExpandedArtSwitchScale,
+                ExpandedArtSwitchTranslate = ExpandedArtSwitchTranslate,
+                ExpandedTrackTitleText = ExpandedTrackTitleText,
+                ExpandedTitleSwitchTranslate = ExpandedTitleSwitchTranslate,
+                ExpandedArtistText = ExpandedArtistText,
+                ExpandedArtistSwitchTranslate = ExpandedArtistSwitchTranslate,
                 ExpandedColorStop1 = ExpandedColorStop1,
                 ExpandedColorStopMid1 = ExpandedColorStopMid1,
                 ExpandedColorStopMid2 = ExpandedColorStopMid2,
@@ -281,14 +295,9 @@ namespace DynamicIslandMedia
                 NoMediaExpandedScale = NoMediaExpandedScale,
                 DormantExpandedGrid = DormantExpandedGrid,
                 DormantExpandedScale = DormantExpandedScale,
-                NoMediaDotStop1 = NoMediaDotStop1,
-                NoMediaDotStop2 = NoMediaDotStop2,
-                NoMediaVinylStop1 = NoMediaVinylStop1,
-                NoMediaVinylStop2 = NoMediaVinylStop2,
-                NoMediaSleeveStop1 = NoMediaSleeveStop1,
-                NoMediaSleeveStop2 = NoMediaSleeveStop2,
-                NoMediaEbbStop1 = NoMediaEbbStop1,
-                NoMediaEbbStop2 = NoMediaEbbStop2
+                PinActiveForegroundBrush = TryFindResource("PinActiveForegroundBrush") as SolidColorBrush,
+                PinActiveBackgroundBrush = TryFindResource("PinActiveBackgroundBrush") as SolidColorBrush,
+                PinActiveBorderBrush = TryFindResource("PinActiveBorderBrush") as SolidColorBrush
             });
             SyncVolumeKeyHook();
 
@@ -363,6 +372,7 @@ namespace DynamicIslandMedia
             _hwndSource?.RemoveHook(WndProc);
             _hwndSource = null;
 
+            StopProgressSmoothing();
             _animController?.StopAll();
             _volumeKeyHook.Dispose();
             _taskbarGuard.Dispose();
@@ -586,11 +596,12 @@ namespace DynamicIslandMedia
                     case nameof(MainViewModel.IsExpanded):
                         if (!_viewModel.IsExpanded)
                         {
+                            StopProgressSmoothing();
                             HideSeekHoverVisuals();
                         }
                         else
                         {
-                            UpdateProgressFill();
+                            UpdateProgressFill(immediate: true);
                             _taskbarGuard.NotifyZOrderPossiblyChanged(immediate: true);
                         }
                         _animController?.AnimateIslandState(
@@ -716,12 +727,19 @@ namespace DynamicIslandMedia
 
                     case nameof(MainViewModel.PrimaryColor):
                     case nameof(MainViewModel.SecondaryColor):
-                    case nameof(MainViewModel.CurrentMedia):
                     case nameof(MainViewModel.AlbumArt):
                         _animController?.UpdateAmbientColors(
                             _viewModel.PrimaryColor,
                             _viewModel.SecondaryColor,
                             650);
+                        break;
+
+                    case nameof(MainViewModel.CurrentMedia):
+                        _animController?.UpdateAmbientColors(
+                            _viewModel.PrimaryColor,
+                            _viewModel.SecondaryColor,
+                            650);
+                        TryTriggerTrackSwitchTransition();
                         break;
 
                     case nameof(MainViewModel.HasMedia):
@@ -812,74 +830,77 @@ namespace DynamicIslandMedia
             const double stepX = 1.5;
             const double frontPeriod = IslandAnimationController.SquigglyWavelength;
             const double backPeriod = IslandAnimationController.BackWaveWavelength;
-            double frontTotalWidth = trackWidth + frontPeriod + 8.0;
+            // Generous overscan on BOTH sides guarantees zero visible loop seam at any wrap phase
+            double frontStart = -frontPeriod;
+            double frontEnd = trackWidth + (frontPeriod * 2.5);
 
             static double EvalFrontTopY(double x)
             {
+                // 336px super-period (> entire seekbar width) with 5 prime-ratio harmonics + macro swell
+                // so no two neighboring crests ever share the same height, width, or spacing
                 double t = (x / frontPeriod) * (2.0 * Math.PI);
-                double raw = (0.50 * Math.Sin(t + 0.25))
-                    + (0.30 * Math.Sin((2.0 * t) + 1.45))
-                    + (0.20 * Math.Sin((3.0 * t) + 2.85));
-                double norm = Math.Clamp((raw + 1.0) * 0.5, 0.0, 1.0);
-                double crest = Math.Pow(norm, 1.15);
-                return baselineY - (2.85 + (crest * 3.15));
+                double raw = (0.34 * Math.Sin((5.0 * t) + 0.40))
+                    + (0.26 * Math.Sin((7.0 * t) + 2.15))
+                    + (0.18 * Math.Sin((3.0 * t) + 4.20))
+                    + (0.14 * Math.Sin((11.0 * t) + 1.10))
+                    + (0.08 * Math.Sin((13.0 * t) + 5.30));
+                double norm = Math.Clamp((raw + 0.85) / 1.70, 0.0, 1.0);
+                double macro = 0.56 + (0.44 * (0.5 + (0.5 * Math.Sin((2.0 * t) + 0.90) * Math.Cos(t + 2.30))));
+                double crest = Math.Pow(norm, 1.15) * macro;
+                return baselineY - (1.35 + (crest * 6.55));
             }
 
             static double EvalBackTopY(double x)
             {
+                // Coprime 418px super-period moving opposite direction -> combined pattern never repeats
                 double t = (x / backPeriod) * (2.0 * Math.PI);
-                double raw = (0.52 * Math.Sin(t + 1.95))
-                    + (0.28 * Math.Sin((2.0 * t) + 0.45))
-                    + (0.20 * Math.Sin((3.0 * t) + 4.15));
-                double norm = Math.Clamp((raw + 1.0) * 0.5, 0.0, 1.0);
-                double crest = Math.Pow(norm, 1.12);
-                return baselineY - (3.05 + (crest * 3.85));
+                double raw = (0.32 * Math.Sin((5.0 * t) + 1.70))
+                    + (0.28 * Math.Sin((8.0 * t) + 3.90))
+                    + (0.20 * Math.Sin((3.0 * t) + 0.60))
+                    + (0.12 * Math.Sin((11.0 * t) + 4.80))
+                    + (0.08 * Math.Sin((14.0 * t) + 2.40));
+                double norm = Math.Clamp((raw + 0.85) / 1.70, 0.0, 1.0);
+                double macro = 0.54 + (0.46 * (0.5 + (0.5 * Math.Sin((2.0 * t) + 3.10) * Math.Cos(t + 0.70))));
+                double crest = Math.Pow(norm, 1.12) * macro;
+                return baselineY - (1.55 + (crest * 6.95));
             }
 
-            // 1) Front flat-bottom filled organic body
+            // 1) Front flat-bottom filled translucent glass body
             var frontBody = new StreamGeometry();
             using (StreamGeometryContext ctx = frontBody.Open())
             {
-                ctx.BeginFigure(new Point(0.0, baselineY), isFilled: true, isClosed: true);
-                ctx.LineTo(new Point(0.0, EvalFrontTopY(0.0)), isStroked: false, isSmoothJoin: false);
-                for (double x = stepX; x <= frontTotalWidth; x += stepX)
+                ctx.BeginFigure(new Point(frontStart, baselineY), isFilled: true, isClosed: true);
+                ctx.LineTo(new Point(frontStart, EvalFrontTopY(frontStart)), isStroked: false, isSmoothJoin: false);
+                for (double x = frontStart + stepX; x <= frontEnd; x += stepX)
                 {
                     ctx.LineTo(new Point(x, EvalFrontTopY(x)), isStroked: false, isSmoothJoin: true);
                 }
-                ctx.LineTo(new Point(frontTotalWidth, baselineY), isStroked: false, isSmoothJoin: false);
+                ctx.LineTo(new Point(frontEnd, baselineY), isStroked: false, isSmoothJoin: false);
             }
             frontBody.Freeze();
             SquigglyWavePath.Data = frontBody;
 
-            // 2) Open top-ridge curve shared by the outer blurred halo and the crisp specular rim
+            // 2) Front razor-crisp pearl-white top rim
             var frontTopEdge = new StreamGeometry();
             using (StreamGeometryContext ctx = frontTopEdge.Open())
             {
-                ctx.BeginFigure(new Point(0.0, EvalFrontTopY(0.0)), isFilled: false, isClosed: false);
-                for (double x = stepX; x <= frontTotalWidth; x += stepX)
+                ctx.BeginFigure(new Point(frontStart, EvalFrontTopY(frontStart)), isFilled: false, isClosed: false);
+                for (double x = frontStart + stepX; x <= frontEnd; x += stepX)
                 {
                     ctx.LineTo(new Point(x, EvalFrontTopY(x)), isStroked: true, isSmoothJoin: true);
                 }
             }
             frontTopEdge.Freeze();
-            if (LiquidGlowOuterPath != null)
-            {
-                LiquidGlowOuterPath.Data = frontTopEdge;
-            }
-            if (LiquidGlowBloomPath != null)
-            {
-                LiquidGlowBloomPath.Data = frontTopEdge;
-            }
             if (LiquidRimPath != null)
             {
                 LiquidRimPath.Data = frontTopEdge;
             }
 
-            // 3) Secondary counter-drifting aurora layer (moves RIGHT, so pre-populate [-backPeriod .. trackWidth + 8])
-            if (LiquidWaveBackPath != null)
+            // 3) Back counter-drifting translucent glass body + crisp tinted top rim (overscanned 3x left & 2x right)
+            if (LiquidWaveBackPath != null || LiquidBackRimPath != null)
             {
-                double backStart = -backPeriod;
-                double backEnd = trackWidth + 8.0;
+                double backStart = -(backPeriod * 3.0);
+                double backEnd = trackWidth + (backPeriod * 2.0);
                 var backBody = new StreamGeometry();
                 using (StreamGeometryContext ctx = backBody.Open())
                 {
@@ -892,11 +913,82 @@ namespace DynamicIslandMedia
                     ctx.LineTo(new Point(backEnd, baselineY), isStroked: false, isSmoothJoin: false);
                 }
                 backBody.Freeze();
-                LiquidWaveBackPath.Data = backBody;
+                if (LiquidWaveBackPath != null)
+                {
+                    LiquidWaveBackPath.Data = backBody;
+                }
+
+                var backTopEdge = new StreamGeometry();
+                using (StreamGeometryContext ctx = backTopEdge.Open())
+                {
+                    ctx.BeginFigure(new Point(backStart, EvalBackTopY(backStart)), isFilled: false, isClosed: false);
+                    for (double x = backStart + stepX; x <= backEnd; x += stepX)
+                    {
+                        ctx.LineTo(new Point(x, EvalBackTopY(x)), isStroked: true, isSmoothJoin: true);
+                    }
+                }
+                backTopEdge.Freeze();
+                if (LiquidBackRimPath != null)
+                {
+                    LiquidBackRimPath.Data = backTopEdge;
+                }
             }
         }
 
-        private void UpdateProgressFill()
+        private void PreviousTrackButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _pendingTrackDirection = -1;
+            _pendingTrackDirectionTick = Environment.TickCount64;
+        }
+
+        private void NextTrackButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _pendingTrackDirection = 1;
+            _pendingTrackDirectionTick = Environment.TickCount64;
+        }
+
+        private void TryTriggerTrackSwitchTransition()
+        {
+            bool hasMedia = _viewModel.HasMedia;
+            if (!hasMedia)
+            {
+                _lastKnownHasMedia = false;
+                _lastAnimatedTrackKey = null;
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_viewModel.TrackTitle))
+            {
+                _lastKnownHasMedia = true;
+                return;
+            }
+
+            string key = $"{_viewModel.TrackTitle}|{_viewModel.ArtistName}";
+            if (!_lastKnownHasMedia)
+            {
+                // Entering Media from No Media / Dormant uses the presence crossfade, not a track-switch glide.
+                _lastKnownHasMedia = true;
+                _lastAnimatedTrackKey = key;
+                return;
+            }
+
+            if (_lastAnimatedTrackKey != null && !string.Equals(_lastAnimatedTrackKey, key, StringComparison.Ordinal))
+            {
+                int dir = (Environment.TickCount64 - _pendingTrackDirectionTick) <= 2500
+                    ? _pendingTrackDirection
+                    : 1;
+                _pendingTrackDirection = 1;
+                _pendingTrackDirectionTick = 0;
+
+                // Snap seek bar immediately on track switch (never rewind smoothly across old track)
+                UpdateProgressFill(immediate: true);
+                _animController?.PlayTrackSwitchTransition(_viewModel.IsExpanded, dir);
+            }
+
+            _lastAnimatedTrackKey = key;
+        }
+
+        private void UpdateProgressFill(bool immediate = false)
         {
             if (ProgressTrackBorder == null || ProgressTrackBorder.ActualWidth <= 0.0)
             {
@@ -905,8 +997,80 @@ namespace DynamicIslandMedia
 
             EnsureSquigglyWaveGeometry();
 
+            double targetRatio = Math.Clamp(_viewModel.ProgressRatio, 0.0, 1.0);
+            if (immediate || _displayedProgressRatio < 0.0 || !_viewModel.IsExpanded || !IsVisible)
+            {
+                StopProgressSmoothing();
+                _displayedProgressRatio = targetRatio;
+                ApplyProgressVisuals(_displayedProgressRatio);
+                return;
+            }
+
+            if (Math.Abs(targetRatio - _displayedProgressRatio) < 0.00025)
+            {
+                StopProgressSmoothing();
+                _displayedProgressRatio = targetRatio;
+                ApplyProgressVisuals(_displayedProgressRatio);
+                return;
+            }
+
+            StartProgressSmoothing();
+        }
+
+        private void StartProgressSmoothing()
+        {
+            if (_isProgressSmoothingActive) return;
+            _isProgressSmoothingActive = true;
+            _lastProgressSmoothTimestamp = Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += OnProgressSmoothRender;
+        }
+
+        private void StopProgressSmoothing()
+        {
+            if (!_isProgressSmoothingActive) return;
+            _isProgressSmoothingActive = false;
+            CompositionTarget.Rendering -= OnProgressSmoothRender;
+        }
+
+        private void OnProgressSmoothRender(object? sender, EventArgs e)
+        {
+            if (!_isProgressSmoothingActive || ProgressTrackBorder == null || ProgressTrackBorder.ActualWidth <= 0.0)
+            {
+                StopProgressSmoothing();
+                return;
+            }
+
+            long now = Stopwatch.GetTimestamp();
+            double dt = (now - _lastProgressSmoothTimestamp) / (double)Stopwatch.Frequency;
+            _lastProgressSmoothTimestamp = now;
+            dt = Math.Clamp(dt, 0.001, 0.05);
+
+            double target = Math.Clamp(_viewModel.ProgressRatio, 0.0, 1.0);
+            double diff = target - _displayedProgressRatio;
+            if (Math.Abs(diff) < 0.00025)
+            {
+                _displayedProgressRatio = target;
+                ApplyProgressVisuals(_displayedProgressRatio);
+                StopProgressSmoothing();
+                return;
+            }
+
+            // Frame-rate independent exponential glide: brisk & tactile when scrubbing, liquid-smooth during playback/click-jump
+            double responsiveness = _isScrubbingUi ? 30.0 : 16.0;
+            double factor = 1.0 - Math.Exp(-dt * responsiveness);
+            _displayedProgressRatio += diff * factor;
+            ApplyProgressVisuals(_displayedProgressRatio);
+        }
+
+        private void ApplyProgressVisuals(double ratio)
+        {
+            if (ProgressTrackBorder == null || ProgressTrackBorder.ActualWidth <= 0.0)
+            {
+                return;
+            }
+
             double trackWidth = ProgressTrackBorder.ActualWidth;
-            double fillWidth = Math.Clamp(trackWidth * _viewModel.ProgressRatio, 0.0, trackWidth);
+            double fillWidth = Math.Clamp(trackWidth * ratio, 0.0, trackWidth);
             double playedGap = _viewModel.IsLiveStream ? 0.0 : 2.6;
             double unplayedGap = _viewModel.IsLiveStream ? 0.0 : 4.5;
             double playedVisualWidth = _viewModel.IsLiveStream
@@ -931,48 +1095,64 @@ namespace DynamicIslandMedia
                 SquigglyPlayedClip.Rect = new Rect(0.0, 0.0, playedVisualWidth, 18.0);
             }
 
-            if (LiquidBodyRoundedClip != null)
+            if (LiquidBodyTaperClip != null)
             {
-                double corner = Math.Min(2.6, playedVisualWidth * 0.5);
-                LiquidBodyRoundedClip.RadiusX = corner;
-                LiquidBodyRoundedClip.RadiusY = corner;
-                LiquidBodyRoundedClip.Rect = new Rect(0.0, 0.0, playedVisualWidth, 12.5);
+                LiquidBodyTaperClip.Figures.Clear();
+                if (playedVisualWidth > 0.5)
+                {
+                    const double baseY = 12.5;
+                    const double startY = 11.4;
+                    double taperW = Math.Min(22.0, playedVisualWidth);
+                    double topY = startY - ((taperW / 22.0) * (startY - 3.2));
+
+                    var fig = new PathFigure
+                    {
+                        StartPoint = new Point(0.0, baseY),
+                        IsClosed = true,
+                        IsFilled = true
+                    };
+                    fig.Segments.Add(new LineSegment(new Point(0.0, startY), false));
+                    fig.Segments.Add(new BezierSegment(
+                        new Point(taperW * 0.42, startY),
+                        new Point(taperW * 0.58, topY),
+                        new Point(taperW, topY),
+                        false));
+                    if (playedVisualWidth > taperW)
+                    {
+                        fig.Segments.Add(new LineSegment(new Point(taperW, 0.0), false));
+                        fig.Segments.Add(new LineSegment(new Point(playedVisualWidth, 0.0), false));
+                    }
+                    fig.Segments.Add(new LineSegment(new Point(playedVisualWidth, baseY), false));
+                    LiquidBodyTaperClip.Figures.Add(fig);
+
+                    if (LiquidLeftTaperRim != null && Math.Abs(taperW - _lastLeftTaperRimWidth) > 0.15)
+                    {
+                        _lastLeftTaperRimWidth = taperW;
+                        var rimGeo = new StreamGeometry();
+                        using (StreamGeometryContext ctx = rimGeo.Open())
+                        {
+                            ctx.BeginFigure(new Point(0.4, startY), isFilled: false, isClosed: false);
+                            ctx.BezierTo(
+                                new Point(taperW * 0.42, startY),
+                                new Point(taperW * 0.58, topY + 0.8),
+                                new Point(taperW, topY + 0.8),
+                                isStroked: true,
+                                isSmoothJoin: true);
+                        }
+                        rimGeo.Freeze();
+                        LiquidLeftTaperRim.Data = rimGeo;
+                    }
+                }
+                else if (LiquidLeftTaperRim != null && _lastLeftTaperRimWidth != 0.0)
+                {
+                    _lastLeftTaperRimWidth = 0.0;
+                    LiquidLeftTaperRim.Data = null;
+                }
             }
 
-            if (SeekEdgeFeatherBrush != null)
+            if (LiquidFlatFloor != null)
             {
-                double w = Math.Max(1.0, playedVisualWidth);
-                SeekEdgeFeatherBrush.EndPoint = new Point(w, 0.0);
-
-                if (playedVisualWidth <= 0.5)
-                {
-                    if (SeekFeatherStop1 != null) SeekFeatherStop1.Offset = 0.25;
-                    if (SeekFeatherStop2 != null) SeekFeatherStop2.Offset = 0.50;
-                    if (SeekFeatherStop3 != null) SeekFeatherStop3.Offset = 0.75;
-                    if (SeekFeatherStop4 != null) SeekFeatherStop4.Offset = 0.90;
-                }
-                else
-                {
-                    double leftFade = Math.Min(15.0, w * 0.35);
-                    double rightFade = _viewModel.IsLiveStream ? 0.0 : Math.Min(4.5, w * 0.15);
-
-                    double o1 = Math.Clamp((leftFade * 0.38) / w, 0.0, 1.0);
-                    double o2 = Math.Clamp(leftFade / w, o1, 1.0);
-                    double o3 = Math.Clamp((w - rightFade) / w, o2, 1.0);
-                    double o4 = Math.Clamp((w - (rightFade * 0.32)) / w, o3, 1.0);
-
-                    if (SeekFeatherStop1 != null) SeekFeatherStop1.Offset = o1;
-                    if (SeekFeatherStop2 != null) SeekFeatherStop2.Offset = o2;
-                    if (SeekFeatherStop3 != null) SeekFeatherStop3.Offset = o3;
-                    if (SeekFeatherStop4 != null) SeekFeatherStop4.Offset = o4;
-                }
-
-                if (SeekFeatherStop5 != null)
-                {
-                    SeekFeatherStop5.Color = _viewModel.IsLiveStream
-                        ? Colors.White
-                        : Colors.Transparent;
-                }
+                LiquidFlatFloor.Width = playedVisualWidth > 0.5 ? playedVisualWidth : 0.0;
             }
 
             if (ProgressUnplayedTrack != null)

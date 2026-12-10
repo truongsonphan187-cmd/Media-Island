@@ -102,6 +102,142 @@
 				</Setter>
 			</Style>
 
+			<SolidColorBrush x:Key="PinActiveForegroundBrush" Color="#A5B4FC" />
+			<SolidColorBrush x:Key="PinActiveBackgroundBrush" Color="#2C8DA2FF" />
+			<SolidColorBrush x:Key="PinActiveBorderBrush" Color="#558DA2FF" />
+
+			<Style TargetType="{x:Type Button}" x:Key="PinToggleButtonStyle">
+				<Setter Property="Background" Value="#00FFFFFF" />
+				<Setter Property="BorderBrush" Value="#00FFFFFF" />
+				<Setter Property="BorderThickness" Value="1" />
+				<Setter Property="Foreground" Value="#9A9AAE" />
+				<Setter Property="Width" Value="24" />
+				<Setter Property="Height" Value="24" />
+				<Setter Property="Focusable" Value="False" />
+				<Setter Property="FrameworkElement.Cursor" Value="Hand" />
+				<Setter Property="Template">
+					<Setter.Value>
+						<ControlTemplate TargetType="{x:Type Button}">
+							<Grid RenderTransformOrigin="0.5,0.5">
+								<Grid.RenderTransform>
+									<ScaleTransform x:Name="PressScale" ScaleX="1.0" ScaleY="1.0" />
+								</Grid.RenderTransform>
+								<Border
+									Name="border"
+									Background="{TemplateBinding Background}"
+									BorderBrush="{TemplateBinding BorderBrush}"
+									BorderThickness="{TemplateBinding BorderThickness}"
+									CornerRadius="12"
+									RenderTransformOrigin="0.5,0.5">
+									<Border.RenderTransform>
+										<ScaleTransform x:Name="HoverScale" ScaleX="1.0" ScaleY="1.0" />
+									</Border.RenderTransform>
+									<Canvas
+										Width="14"
+										Height="14"
+										HorizontalAlignment="Center"
+										VerticalAlignment="Center"
+										RenderTransformOrigin="0.5,0.5">
+										<Canvas.RenderTransform>
+											<RotateTransform x:Name="PinRotate" Angle="42" />
+										</Canvas.RenderTransform>
+										<!-- Minimalist Architectural Tapered Pin Head -->
+										<Path
+											Name="PinHead"
+											Data="M4.5,2.4 L9.5,2.4 M5.3,2.5 L4.9,6.5 L3.6,8.0 L10.4,8.0 L9.1,6.5 L8.7,2.5 Z"
+											Fill="Transparent"
+											Stroke="{TemplateBinding Foreground}"
+											StrokeThickness="1.3"
+											StrokeStartLineCap="Round"
+											StrokeEndLineCap="Round"
+											StrokeLineJoin="Round" />
+										<!-- Crisp Needle Stem -->
+										<Path
+											Data="M7.0,8.0 L7.0,12.1"
+											Stroke="{TemplateBinding Foreground}"
+											StrokeThickness="1.35"
+											StrokeStartLineCap="Round"
+											StrokeEndLineCap="Round" />
+									</Canvas>
+								</Border>
+							</Grid>
+							<ControlTemplate.Triggers>
+								<DataTrigger Binding="{Binding IsPinned}" Value="True">
+									<Setter TargetName="PinHead" Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}" />
+									<DataTrigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PinRotate" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.20">
+													<DoubleAnimation.EasingFunction>
+														<CubicEase EasingMode="EaseOut" />
+													</DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</DataTrigger.EnterActions>
+									<DataTrigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PinRotate" Storyboard.TargetProperty="Angle" To="42" Duration="0:0:0.20">
+													<DoubleAnimation.EasingFunction>
+														<CubicEase EasingMode="EaseOut" />
+													</DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</DataTrigger.ExitActions>
+								</DataTrigger>
+								<Trigger Property="IsMouseOver" Value="True">
+									<Setter TargetName="border" Property="Background" Value="#26FFFFFF" />
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.08" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.08" Duration="0:0:0.12">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+												<DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
+													<DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+												</DoubleAnimation>
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+								<Trigger Property="IsPressed" Value="True">
+									<Trigger.EnterActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.88" Duration="0:0:0.07" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.88" Duration="0:0:0.07" />
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.EnterActions>
+									<Trigger.ExitActions>
+										<BeginStoryboard>
+											<Storyboard Timeline.DesiredFrameRate="120">
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.12" />
+												<DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.12" />
+											</Storyboard>
+										</BeginStoryboard>
+									</Trigger.ExitActions>
+								</Trigger>
+							</ControlTemplate.Triggers>
+						</ControlTemplate>
+					</Setter.Value>
+				</Setter>
+			</Style>
+
 			<Style TargetType="{x:Type Button}" x:Key="PrevControlButtonStyle">
 				<Setter Property="Background" Value="#00FFFFFF" />
 				<Setter Property="Foreground" Value="#DCDCE6" />
@@ -642,24 +778,20 @@
 							</TransformGroup>
 						</Grid.RenderTransform>
 
-						<!-- Active Media Pill Layout (200x30) -->
-						<Grid>
-							<Grid.Style>
-								<Style TargetType="{x:Type Grid}">
-									<Setter Property="Visibility" Value="Visible" />
-									<Style.Triggers>
-										<DataTrigger Binding="{Binding HasMedia}" Value="False">
-											<Setter Property="Visibility" Value="Collapsed" />
-										</DataTrigger>
-									</Style.Triggers>
-								</Style>
-							</Grid.Style>
+						<!-- Active Media Pill Layout (200x30 — visibility & crossfade controlled smoothly by IslandAnimationController) -->
+						<Grid
+							Name="MediaPillContent"
+							RenderTransformOrigin="0.5,0.5">
+							<Grid.RenderTransform>
+								<ScaleTransform x:Name="MediaPillScale" ScaleX="1.0" ScaleY="1.0" />
+							</Grid.RenderTransform>
 							<Grid.ColumnDefinitions>
 								<ColumnDefinition Width="Auto" />
 								<ColumnDefinition Width="*" />
 								<ColumnDefinition Width="Auto" />
 							</Grid.ColumnDefinitions>
 							<Border
+								Name="CompactAlbumArtHost"
 								Grid.Column="0"
 								Width="22"
 								Height="22"
@@ -669,7 +801,14 @@
 								Background="#181820"
 								BorderBrush="#2EFFFFFF"
 								BorderThickness="1"
-								VerticalAlignment="Center">
+								VerticalAlignment="Center"
+								RenderTransformOrigin="0.5,0.5">
+								<Border.RenderTransform>
+									<TransformGroup>
+										<ScaleTransform x:Name="CompactArtSwitchScale" ScaleX="1.0" ScaleY="1.0" />
+										<TranslateTransform x:Name="CompactArtSwitchTranslate" X="0" Y="0" />
+									</TransformGroup>
+								</Border.RenderTransform>
 								<Border CornerRadius="5" RenderOptions.BitmapScalingMode="HighQuality">
 									<Border.Background>
 										<ImageBrush ImageSource="{Binding AlbumArt}" Stretch="UniformToFill" />
@@ -677,25 +816,37 @@
 								</Border>
 							</Border>
 							<StackPanel
+								Name="CompactTrackInfoPanel"
 								Grid.Column="1"
 								Margin="7,0,7,0"
+								ClipToBounds="True"
 								VerticalAlignment="Center">
 								<TextBlock
+									Name="CompactTrackTitleText"
 									Foreground="#F4F4F5"
 									FontSize="11"
 									FontWeight="SemiBold"
 									LineHeight="13"
 									LineStackingStrategy="BlockLineHeight"
 									TextTrimming="CharacterEllipsis"
-									Text="{Binding TrackTitle}" />
+									Text="{Binding TrackTitle}">
+									<TextBlock.RenderTransform>
+										<TranslateTransform x:Name="CompactTitleSwitchTranslate" X="0" Y="0" />
+									</TextBlock.RenderTransform>
+								</TextBlock>
 								<TextBlock
+									Name="CompactArtistText"
 									Foreground="#AEAEBC"
 									FontSize="8.8"
 									LineHeight="10.5"
 									LineStackingStrategy="BlockLineHeight"
 									TextTrimming="CharacterEllipsis"
 									Margin="0,0.5,0,0"
-									Text="{Binding ArtistName}" />
+									Text="{Binding ArtistName}">
+									<TextBlock.RenderTransform>
+										<TranslateTransform x:Name="CompactArtistSwitchTranslate" X="0" Y="0" />
+									</TextBlock.RenderTransform>
+								</TextBlock>
 							</StackPanel>
 							<StackPanel
 								Grid.Column="2"
@@ -837,7 +988,7 @@
 									Text="{Binding DormantWeekdayText}"
 									FontFamily="Sitka Display"
 									FontStyle="Italic"
-									FontSize="13.8"
+									FontSize="14.0"
 									VerticalAlignment="Center"
 									Margin="0,0,0,0.5">
 									<TextBlock.Foreground>
@@ -848,7 +999,7 @@
 									Width="1"
 									Height="12.5"
 									CornerRadius="0.5"
-									Margin="10,0,10,0"
+									Margin="8,0,8,0"
 									VerticalAlignment="Center">
 									<Border.Background>
 										<SolidColorBrush x:Name="DormantDividerBrush" Color="#38FFFFFF" />
@@ -859,7 +1010,7 @@
 									FontFamily="Sitka Display"
 									FontWeight="SemiBold"
 									Typography.NumeralStyle="Lining"
-									FontSize="13.8"
+									FontSize="14.0"
 									VerticalAlignment="Center"
 									Margin="0,0,0,0.5">
 									<TextBlock.Foreground>
@@ -942,33 +1093,21 @@
 							<StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
 								<Button
 									Name="PinButton"
-									Width="24"
-									Height="24"
 									Margin="0,0,4,0"
 									ToolTip="{Binding PinButtonToolTip}"
 									Command="{Binding TogglePinCommand}">
 									<FrameworkElement.Style>
-										<Style BasedOn="{StaticResource MediaControlButtonStyle}" TargetType="{x:Type Button}">
-											<Setter Property="Foreground" Value="#8E8E9E" />
+										<Style BasedOn="{StaticResource PinToggleButtonStyle}" TargetType="{x:Type Button}">
+											<Setter Property="Foreground" Value="#9A9AAE" />
 											<Style.Triggers>
 												<DataTrigger Value="True" Binding="{Binding IsPinned}">
-													<Setter Property="Foreground" Value="#60A5FA" />
-													<Setter Property="Background" Value="#303B82F6" />
+													<Setter Property="Foreground" Value="{StaticResource PinActiveForegroundBrush}" />
+													<Setter Property="Background" Value="{StaticResource PinActiveBackgroundBrush}" />
+													<Setter Property="BorderBrush" Value="{StaticResource PinActiveBorderBrush}" />
 												</DataTrigger>
 											</Style.Triggers>
 										</Style>
 									</FrameworkElement.Style>
-									<Path
-										Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
-										Stretch="Uniform"
-										Width="11"
-										Height="11"
-										RenderTransformOrigin="0.5,0.5"
-										Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
-										<Path.RenderTransform>
-											<RotateTransform Angle="35" />
-										</Path.RenderTransform>
-									</Path>
 								</Button>
 								<Button
 									Width="24"
@@ -1024,7 +1163,17 @@
 								<UIElement.Effect>
 									<DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.35" Color="#000000" />
 								</UIElement.Effect>
-								<Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality">
+								<Border
+									Name="ExpandedAlbumArtInner"
+									CornerRadius="11"
+									RenderTransformOrigin="0.5,0.5"
+									RenderOptions.BitmapScalingMode="HighQuality">
+									<Border.RenderTransform>
+										<TransformGroup>
+											<ScaleTransform x:Name="ExpandedArtSwitchScale" ScaleX="1.0" ScaleY="1.0" />
+											<TranslateTransform x:Name="ExpandedArtSwitchTranslate" X="0" Y="0" />
+										</TransformGroup>
+									</Border.RenderTransform>
 									<Border.Background>
 										<ImageBrush ImageSource="{Binding AlbumArt}" Stretch="UniformToFill" />
 									</Border.Background>
@@ -1038,8 +1187,9 @@
 									<RowDefinition Height="Auto" />
 								</Grid.RowDefinitions>
 
-								<StackPanel Grid.Row="0" Margin="0,0,0,2">
+								<StackPanel Name="ExpandedTrackInfoPanel" Grid.Row="0" Margin="0,0,0,2" ClipToBounds="True">
 									<TextBlock
+										Name="ExpandedTrackTitleText"
 										Foreground="#FFFFFF"
 										FontSize="12.5"
 										FontWeight="Bold"
@@ -1048,12 +1198,22 @@
 										LineStackingStrategy="BlockLineHeight"
 										Padding="0,2,0,0"
 										Margin="0,0,0,1"
-										Text="{Binding TrackTitle}" />
+										Text="{Binding TrackTitle}">
+										<TextBlock.RenderTransform>
+											<TranslateTransform x:Name="ExpandedTitleSwitchTranslate" X="0" Y="0" />
+										</TextBlock.RenderTransform>
+									</TextBlock>
 									<TextBlock
+										Name="ExpandedArtistText"
 										Foreground="#B4B4C2"
 										FontSize="10.5"
 										TextTrimming="CharacterEllipsis"
-										Text="{Binding ArtistName}" />
+										Padding="0,0,0,1"
+										Text="{Binding ArtistName}">
+										<TextBlock.RenderTransform>
+											<TranslateTransform x:Name="ExpandedArtistSwitchTranslate" X="0" Y="0" />
+										</TextBlock.RenderTransform>
+									</TextBlock>
 								</StackPanel>
 
 								<!-- Organic Flat-Bottom Liquid Aurora Seek Bar + Luminous Halo + Pill Thumb -->
@@ -1209,13 +1369,6 @@
 														</Style.Triggers>
 													</Style>
 												</Border.Style>
-												<Border.OpacityMask>
-													<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-														<GradientStop Color="#45FFFFFF" Offset="0.0" />
-														<GradientStop Color="#FFFFFFFF" Offset="0.08" />
-														<GradientStop Color="#FFFFFFFF" Offset="1.0" />
-													</LinearGradientBrush>
-												</Border.OpacityMask>
 												<Border.BorderBrush>
 													<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
 														<GradientStop x:Name="FlatRimStop1" Color="#90FFFFFF" Offset="0.0" />
@@ -1233,7 +1386,7 @@
 												</Border.Background>
 											</Border>
 
-											<!-- GPU-composited Flat-Bottom Organic Liquid Ribbon + Pure-Vector Feathered Halo (Zero BlurEffect) -->
+											<!-- GPU-composited Flat-Bottom Translucent Dual Glass Waves (Wave A, zero blur) -->
 											<Canvas
 												Name="SquigglyPlayedCanvas"
 												Height="18"
@@ -1241,20 +1394,6 @@
 												<Canvas.Clip>
 													<RectangleGeometry x:Name="SquigglyPlayedClip" Rect="0,0,0,18" />
 												</Canvas.Clip>
-												<Canvas.OpacityMask>
-													<LinearGradientBrush
-														x:Name="SeekEdgeFeatherBrush"
-														MappingMode="Absolute"
-														StartPoint="0,0"
-														EndPoint="100,0">
-														<GradientStop x:Name="SeekFeatherStop0" Color="#00FFFFFF" Offset="0.0" />
-														<GradientStop x:Name="SeekFeatherStop1" Color="#78FFFFFF" Offset="0.05" />
-														<GradientStop x:Name="SeekFeatherStop2" Color="#FFFFFFFF" Offset="0.14" />
-														<GradientStop x:Name="SeekFeatherStop3" Color="#FFFFFFFF" Offset="0.94" />
-														<GradientStop x:Name="SeekFeatherStop4" Color="#B8FFFFFF" Offset="0.985" />
-														<GradientStop x:Name="SeekFeatherStop5" Color="#00FFFFFF" Offset="1.0" />
-													</LinearGradientBrush>
-												</Canvas.OpacityMask>
 
 												<Canvas
 													Name="LiquidWaveHost"
@@ -1266,107 +1405,112 @@
 														<ScaleTransform x:Name="SquigglyAmplitudeScale" CenterX="0" CenterY="12.5" ScaleX="1.0" ScaleY="0.45" />
 													</Canvas.RenderTransform>
 
-													<!-- Stationary container that rounds both bottom-left & bottom-right corners at y=12.5 -->
+													<!-- Stationary container clipping clean flat bottom + Option 1 tapered glass rise on left -->
 													<Canvas
 														Name="LiquidBodyClipHost"
 														Height="18"
 														IsHitTestVisible="False">
 														<Canvas.Clip>
-															<RectangleGeometry x:Name="LiquidBodyRoundedClip" Rect="0,0,0,12.5" RadiusX="2.6" RadiusY="2.6" />
+															<PathGeometry x:Name="LiquidBodyTaperClip" />
 														</Canvas.Clip>
 
-														<!-- Counter-drifting translucent aurora veil (moves RIGHT to create organic interference) -->
-														<Path
-															Name="LiquidWaveBackPath"
-															IsHitTestVisible="False">
-															<Path.Fill>
-																<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="112,0" SpreadMethod="Repeat">
-																	<GradientStop x:Name="SeekBackStop1" Color="#34A78BFA" Offset="0.00" />
-																	<GradientStop x:Name="SeekBackStop2" Color="#8860A5FA" Offset="0.24" />
-																	<GradientStop x:Name="SeekBackStop3" Color="#22A78BFA" Offset="0.48" />
-																	<GradientStop x:Name="SeekBackStop4" Color="#7660A5FA" Offset="0.74" />
-																	<GradientStop x:Name="SeekBackStop5" Color="#34A78BFA" Offset="1.00" />
-																</LinearGradientBrush>
-															</Path.Fill>
-															<Path.RenderTransform>
+														<!-- Back translucent glass wave (drifts RIGHT, ~34% fill + crisp 0.95px tinted top rim) -->
+														<Canvas IsHitTestVisible="False">
+															<Canvas.RenderTransform>
 																<TranslateTransform x:Name="LiquidBackPhaseTranslate" X="0" Y="0" />
-															</Path.RenderTransform>
-														</Path>
+															</Canvas.RenderTransform>
 
-														<!-- Primary organic flat-bottom body + dual pure-vector edge halo + specular crest rim -->
+															<Path
+																Name="LiquidWaveBackPath"
+																IsHitTestVisible="False">
+																<Path.Fill>
+																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="209,0" SpreadMethod="Repeat">
+																		<GradientStop x:Name="SeekBackStop1" Color="#56A78BFA" Offset="0.00" />
+																		<GradientStop x:Name="SeekBackStop2" Color="#5C60A5FA" Offset="0.50" />
+																		<GradientStop x:Name="SeekBackStop3" Color="#56A78BFA" Offset="1.00" />
+																	</LinearGradientBrush>
+																</Path.Fill>
+															</Path>
+
+															<Path
+																Name="LiquidBackRimPath"
+																StrokeThickness="0.95"
+																StrokeStartLineCap="Round"
+																StrokeEndLineCap="Round"
+																StrokeLineJoin="Round"
+																Opacity="0.62"
+																IsHitTestVisible="False">
+																<Path.Stroke>
+																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="209,0" SpreadMethod="Repeat">
+																		<GradientStop x:Name="SeekBackRimStop1" Color="#C8E2F2FF" Offset="0.00" />
+																		<GradientStop x:Name="SeekBackRimStop2" Color="#D8F3E8FF" Offset="0.50" />
+																		<GradientStop x:Name="SeekBackRimStop3" Color="#C8E2F2FF" Offset="1.00" />
+																	</LinearGradientBrush>
+																</Path.Stroke>
+															</Path>
+														</Canvas>
+
+														<!-- Front translucent colored glass wave (drifts LEFT, ~52% fill revealing back wave + razor-crisp 1.15px pearl-white rim) -->
 														<Canvas IsHitTestVisible="False">
 															<Canvas.RenderTransform>
 																<TranslateTransform x:Name="SquigglyPhaseTranslate" X="0" Y="0" />
 															</Canvas.RenderTransform>
 
-															<!-- Pure-vector whisper-thin outer aurora halo (zero BlurEffect shader) -->
-															<Path
-																Name="LiquidGlowOuterPath"
-																StrokeThickness="4.6"
-																StrokeStartLineCap="Round"
-																StrokeEndLineCap="Round"
-																StrokeLineJoin="Round"
-																Opacity="0.18"
-																IsHitTestVisible="False" />
-
-															<!-- Pure-vector focused inner top-edge halo -->
-															<Path
-																Name="LiquidGlowBloomPath"
-																StrokeThickness="2.2"
-																StrokeStartLineCap="Round"
-																StrokeEndLineCap="Round"
-																StrokeLineJoin="Round"
-																Opacity="0.36"
-																IsHitTestVisible="False">
-																<Path.Stroke>
-																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
-																		<GradientStop x:Name="SeekHaloStop1" Color="#4884C5FF" Offset="0.00" />
-																		<GradientStop x:Name="SeekHaloStop2" Color="#A2C4A8FF" Offset="0.22" />
-																		<GradientStop x:Name="SeekHaloStop3" Color="#3684C5FF" Offset="0.46" />
-																		<GradientStop x:Name="SeekHaloStop4" Color="#94C4A8FF" Offset="0.75" />
-																		<GradientStop x:Name="SeekHaloStop5" Color="#4884C5FF" Offset="1.00" />
-																	</LinearGradientBrush>
-																</Path.Stroke>
-															</Path>
-
-															<!-- Flat-bottom filled liquid body with irregular translucent pockets -->
 															<Path
 																Name="SquigglyWavePath"
 																IsHitTestVisible="False">
 																<Path.Fill>
-																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
-																		<GradientStop x:Name="SeekFillStop1" Color="#3A60A5FA" Offset="0.00" />
-																		<GradientStop x:Name="SeekFillStop2" Color="#C6A78BFA" Offset="0.15" />
-																		<GradientStop x:Name="SeekFillStop3" Color="#3460A5FA" Offset="0.31" />
-																		<GradientStop x:Name="SeekFillStop4" Color="#B6A78BFA" Offset="0.49" />
-																		<GradientStop x:Name="SeekFillStop5" Color="#4A60A5FA" Offset="0.66" />
-																		<GradientStop x:Name="SeekFillStop6" Color="#D0A78BFA" Offset="0.83" />
-																		<GradientStop x:Name="SeekFillStop7" Color="#3A60A5FA" Offset="1.00" />
+																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="168,0" SpreadMethod="Repeat">
+																		<GradientStop x:Name="SeekFillStop1" Color="#8460A5FA" Offset="0.00" />
+																		<GradientStop x:Name="SeekFillStop2" Color="#8EA78BFA" Offset="0.50" />
+																		<GradientStop x:Name="SeekFillStop3" Color="#8460A5FA" Offset="1.00" />
 																	</LinearGradientBrush>
 																</Path.Fill>
 															</Path>
 
-															<!-- Hairline luminous specular highlight along the top undulating ridge -->
 															<Path
 																Name="LiquidRimPath"
-																StrokeThickness="0.85"
+																StrokeThickness="1.15"
 																StrokeStartLineCap="Round"
 																StrokeEndLineCap="Round"
 																StrokeLineJoin="Round"
-																Opacity="0.78"
-																IsHitTestVisible="False">
-																<Path.Stroke>
-																	<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="144,0" SpreadMethod="Repeat">
-																		<GradientStop x:Name="SeekRimStop1" Color="#73E2F2FF" Offset="0.00" />
-																		<GradientStop x:Name="SeekRimStop2" Color="#E8F3E8FF" Offset="0.20" />
-																		<GradientStop x:Name="SeekRimStop3" Color="#58E2F2FF" Offset="0.47" />
-																		<GradientStop x:Name="SeekRimStop4" Color="#D6F3E8FF" Offset="0.76" />
-																		<GradientStop x:Name="SeekRimStop5" Color="#73E2F2FF" Offset="1.00" />
-																	</LinearGradientBrush>
-																</Path.Stroke>
-															</Path>
+																Stroke="#DCFFFFFF"
+																IsHitTestVisible="False" />
 														</Canvas>
 													</Canvas>
+
+													<!-- Subtle specular highlight kissing the Option 1 left tapered rise -->
+													<Path
+														Name="LiquidLeftTaperRim"
+														StrokeThickness="1.05"
+														StrokeStartLineCap="Round"
+														StrokeEndLineCap="Round"
+														IsHitTestVisible="False">
+														<Path.Stroke>
+															<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="22,0">
+																<GradientStop Color="#B8FFFFFF" Offset="0.00" />
+																<GradientStop Color="#78FFFFFF" Offset="0.45" />
+																<GradientStop Color="#00FFFFFF" Offset="1.00" />
+															</LinearGradientBrush>
+														</Path.Stroke>
+													</Path>
+
+													<!-- Crisp flat luminous bottom baseline at y=12.5 -->
+													<Border
+														Name="LiquidFlatFloor"
+														Canvas.Left="0"
+														Canvas.Top="11.25"
+														Height="1.25"
+														Width="0"
+														CornerRadius="0.62"
+														IsHitTestVisible="False">
+														<Border.Background>
+															<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+																<GradientStop x:Name="SeekFloorStop1" Color="#B860A5FA" Offset="0.0" />
+																<GradientStop x:Name="SeekFloorStop2" Color="#D9A78BFA" Offset="1.0" />
+															</LinearGradientBrush>
+														</Border.Background>
+													</Border>
 												</Canvas>
 											</Canvas>
 										</Grid>
@@ -1499,6 +1643,7 @@
 												ToolTip="Previous track"
 												VerticalAlignment="Center"
 												Margin="0,0,10,0"
+												PreviewMouseLeftButtonDown="PreviousTrackButton_PreviewMouseLeftButtonDown"
 												Command="{Binding PreviousCommand}">
 												<Path
 													Data="M2.2,1.5 A0.9,0.9 0 0 1 3.1,2.4 V10.6 A0.9,0.9 0 0 1 1.3,10.6 V2.4 A0.9,0.9 0 0 1 2.2,1.5 Z M12.2,1.8 C12.8,1.4 13.5,1.8 13.5,2.5 V10.5 C13.5,11.2 12.8,11.6 12.2,11.2 L4.9,7.1 C4.3,6.8 4.3,6.2 4.9,5.9 Z"
@@ -1568,6 +1713,7 @@
 												Style="{StaticResource NextControlButtonStyle}"
 												ToolTip="Next track"
 												VerticalAlignment="Center"
+												PreviewMouseLeftButtonDown="NextTrackButton_PreviewMouseLeftButtonDown"
 												Command="{Binding NextCommand}">
 												<Path
 													Data="M11.8,1.5 A0.9,0.9 0 0 1 12.7,2.4 V10.6 A0.9,0.9 0 0 1 10.9,10.6 V2.4 A0.9,0.9 0 0 1 11.8,1.5 Z M1.8,1.8 C1.2,1.4 0.5,1.8 0.5,2.5 V10.5 C0.5,11.2 1.2,11.6 1.8,11.2 L9.1,7.1 C9.7,6.8 9.7,6.2 9.1,5.9 Z"
@@ -1615,14 +1761,7 @@
 										<ScaleTransform x:Name="NoMediaBadgeScale" ScaleX="1.0" ScaleY="1.0" />
 									</Border.RenderTransform>
 									<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-										<Ellipse Width="6" Height="6" Margin="0,0,6,0">
-											<Ellipse.Fill>
-												<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-													<GradientStop x:Name="NoMediaDotStop1" Color="#8DA2FF" Offset="0.0" />
-													<GradientStop x:Name="NoMediaDotStop2" Color="#E38AD2" Offset="1.0" />
-												</LinearGradientBrush>
-											</Ellipse.Fill>
-										</Ellipse>
+										<Ellipse Width="6" Height="6" Margin="0,0,6,0" Fill="#D8D8E4" Opacity="0.88" />
 										<TextBlock
 											FontSize="10.5"
 											FontWeight="SemiBold"
@@ -1634,33 +1773,21 @@
 
 								<StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
 									<Button
-										Width="24"
-										Height="24"
 										Margin="0,0,4,0"
 										ToolTip="{Binding PinButtonToolTip}"
 										Command="{Binding TogglePinCommand}">
 										<FrameworkElement.Style>
-											<Style BasedOn="{StaticResource MediaControlButtonStyle}" TargetType="{x:Type Button}">
+											<Style BasedOn="{StaticResource PinToggleButtonStyle}" TargetType="{x:Type Button}">
 												<Setter Property="Foreground" Value="#A1A1B5" />
 												<Style.Triggers>
 													<DataTrigger Value="True" Binding="{Binding IsPinned}">
-														<Setter Property="Foreground" Value="#60A5FA" />
-														<Setter Property="Background" Value="#303B82F6" />
+														<Setter Property="Foreground" Value="{StaticResource PinActiveForegroundBrush}" />
+														<Setter Property="Background" Value="{StaticResource PinActiveBackgroundBrush}" />
+														<Setter Property="BorderBrush" Value="{StaticResource PinActiveBorderBrush}" />
 													</DataTrigger>
 												</Style.Triggers>
 											</Style>
 										</FrameworkElement.Style>
-										<Path
-											Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
-											Stretch="Uniform"
-											Width="11"
-											Height="11"
-											RenderTransformOrigin="0.5,0.5"
-											Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
-											<Path.RenderTransform>
-												<RotateTransform Angle="35" />
-											</Path.RenderTransform>
-										</Path>
 									</Button>
 									<Button
 										Width="24"
@@ -1724,21 +1851,15 @@
 											<Ellipse Canvas.Left="33.5" Canvas.Top="22.5" Width="27" Height="27" Stroke="#1AFFFFFF" StrokeThickness="0.6" />
 										</Canvas>
 
-										<!-- Lingering Album-Color Vinyl Label -->
+										<!-- Neutral Ivory Vinyl Label (only the card background retains the last track's color) -->
 										<Ellipse
 											Canvas.Left="39.8"
 											Canvas.Top="28.8"
 											Width="14.4"
 											Height="14.4"
+											Fill="#E8E8EC"
 											Stroke="#26000000"
-											StrokeThickness="0.5">
-											<Ellipse.Fill>
-												<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-													<GradientStop x:Name="NoMediaVinylStop1" Color="#8DA2FF" Offset="0.0" />
-													<GradientStop x:Name="NoMediaVinylStop2" Color="#E38AD2" Offset="1.0" />
-												</LinearGradientBrush>
-											</Ellipse.Fill>
-										</Ellipse>
+											StrokeThickness="0.5" />
 										<Ellipse Canvas.Left="45.1" Canvas.Top="34.1" Width="3.8" Height="3.8" Fill="#0F0F15" />
 
 										<!-- Subtle Cast Shadow From Sleeve Onto Vinyl -->
@@ -1763,14 +1884,7 @@
 											BorderBrush="#32FFFFFF">
 											<Canvas Width="36" Height="45">
 												<Line X1="4" Y1="0.5" X2="4" Y2="44.5" Stroke="#24FFFFFF" StrokeThickness="0.7" />
-												<Rectangle Canvas.Left="8.5" Canvas.Top="7.5" Width="16" Height="1.7" RadiusX="0.85" RadiusY="0.85" Opacity="0.92">
-													<Rectangle.Fill>
-														<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-															<GradientStop x:Name="NoMediaSleeveStop1" Color="#8DA2FF" Offset="0.0" />
-															<GradientStop x:Name="NoMediaSleeveStop2" Color="#E38AD2" Offset="1.0" />
-														</LinearGradientBrush>
-													</Rectangle.Fill>
-												</Rectangle>
+												<Rectangle Canvas.Left="8.5" Canvas.Top="7.5" Width="16" Height="1.7" RadiusX="0.85" RadiusY="0.85" Fill="#E4E4EE" Opacity="0.78" />
 												<Rectangle Canvas.Left="8.5" Canvas.Top="12" Width="10" Height="1.3" RadiusX="0.65" RadiusY="0.65" Fill="#C7C7D8" Opacity="0.62" />
 												<Ellipse Canvas.Left="8.5" Canvas.Top="35" Width="4.4" Height="4.4" Stroke="#C7C7D8" StrokeThickness="0.9" Opacity="0.72" />
 												<Rectangle Canvas.Left="15" Canvas.Top="36.6" Width="13.5" Height="1.2" RadiusX="0.6" RadiusY="0.6" Fill="#C7C7D8" Opacity="0.52" />
@@ -1811,8 +1925,8 @@
 											IsHitTestVisible="False">
 											<ProgressBar.Foreground>
 												<LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-													<GradientStop x:Name="NoMediaEbbStop1" Color="#8DA2FF" Offset="0.0" />
-													<GradientStop x:Name="NoMediaEbbStop2" Color="#E38AD2" Offset="1.0" />
+													<GradientStop Color="#CCFFFFFF" Offset="0.0" />
+													<GradientStop Color="#F4FFFFFF" Offset="1.0" />
 												</LinearGradientBrush>
 											</ProgressBar.Foreground>
 											<ProgressBar.Template>
@@ -1948,33 +2062,21 @@
 
 								<StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
 									<Button
-										Width="24"
-										Height="24"
 										Margin="0,0,4,0"
 										ToolTip="{Binding PinButtonToolTip}"
 										Command="{Binding TogglePinCommand}">
 										<FrameworkElement.Style>
-											<Style BasedOn="{StaticResource MediaControlButtonStyle}" TargetType="{x:Type Button}">
+											<Style BasedOn="{StaticResource PinToggleButtonStyle}" TargetType="{x:Type Button}">
 												<Setter Property="Foreground" Value="{x:Reference DormantWeekdayBrush}" />
 												<Style.Triggers>
 													<DataTrigger Value="True" Binding="{Binding IsPinned}">
 														<Setter Property="Foreground" Value="{x:Reference DormantDateBrush}" />
 														<Setter Property="Background" Value="{x:Reference DormantSurfaceBrush}" />
+														<Setter Property="BorderBrush" Value="{x:Reference DormantCardBorderBrush}" />
 													</DataTrigger>
 												</Style.Triggers>
 											</Style>
 										</FrameworkElement.Style>
-										<Path
-											Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
-											Stretch="Uniform"
-											Width="11"
-											Height="11"
-											RenderTransformOrigin="0.5,0.5"
-											Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}">
-											<Path.RenderTransform>
-												<RotateTransform Angle="35" />
-											</Path.RenderTransform>
-										</Path>
 									</Button>
 									<Button
 										Width="24"

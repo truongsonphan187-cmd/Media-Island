@@ -62,7 +62,7 @@ namespace DynamicIslandMedia.Services
         {
             _timelineTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(500)
+                Interval = TimeSpan.FromMilliseconds(50)
             };
             _timelineTimer.Tick += OnTimelineTimerTick;
         }

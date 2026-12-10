@@ -776,8 +776,11 @@ namespace DynamicIslandMedia.ViewModels
             if (HasMedia)
             {
                 _hasEverShownMedia = true;
-                _lastMediaPrimaryColor = CurrentMedia.PrimaryColor;
-                _lastMediaSecondaryColor = CurrentMedia.SecondaryColor;
+                if (!string.IsNullOrWhiteSpace(CurrentMedia.Title))
+                {
+                    _lastMediaPrimaryColor = CurrentMedia.PrimaryColor;
+                    _lastMediaSecondaryColor = CurrentMedia.SecondaryColor;
+                }
                 StopNoMediaGraceTimers();
                 IsDormant = false;
                 IsVisible = true;
@@ -1198,7 +1201,7 @@ namespace DynamicIslandMedia.ViewModels
         private void RefreshDormantDateStrings()
         {
             DateTime now = DateTime.Now;
-            DormantWeekdayText = now.ToString("ddd", CultureInfo.InvariantCulture);
+            DormantWeekdayText = now.ToString("dddd", CultureInfo.InvariantCulture);
             DormantDateText = now.ToString("dd MMM", CultureInfo.InvariantCulture);
 
             int hour = now.Hour;
@@ -1322,6 +1325,8 @@ namespace DynamicIslandMedia.ViewModels
             });
         }
 
+        private int _lastTimelineWholeSecond = -1;
+
         private void OnTimelineUpdated(object? sender, TimeSpan position)
         {
             Application.Current?.Dispatcher.BeginInvoke(() =>
@@ -1330,8 +1335,13 @@ namespace DynamicIslandMedia.ViewModels
                 {
                     OnPropertyChanged(nameof(ProgressRatio));
                     OnPropertyChanged(nameof(ProgressPercent));
-                    OnPropertyChanged(nameof(PositionString));
-                    OnPropertyChanged(nameof(DurationString));
+                    int wholeSec = (int)position.TotalSeconds;
+                    if (wholeSec != _lastTimelineWholeSecond)
+                    {
+                        _lastTimelineWholeSecond = wholeSec;
+                        OnPropertyChanged(nameof(PositionString));
+                        OnPropertyChanged(nameof(DurationString));
+                    }
                 }
             });
         }

@@ -33,6 +33,8 @@ namespace DynamicIslandMedia.Helpers
         public Border? BottomHoverBuffer { get; init; }
         public RectangleGeometry? IslandContentClip { get; init; }
         public FrameworkElement? CompactContentGrid { get; init; }
+        public FrameworkElement? MediaPillContent { get; init; }
+        public ScaleTransform? MediaPillScale { get; init; }
         public FrameworkElement? IdlePillContent { get; init; }
         public ScaleTransform? IdleContentScale { get; init; }
         public FrameworkElement? DormantPillContent { get; init; }
@@ -69,25 +71,14 @@ namespace DynamicIslandMedia.Helpers
         public GradientStop? SeekFillStop1 { get; init; }
         public GradientStop? SeekFillStop2 { get; init; }
         public GradientStop? SeekFillStop3 { get; init; }
-        public GradientStop? SeekFillStop4 { get; init; }
-        public GradientStop? SeekFillStop5 { get; init; }
-        public GradientStop? SeekFillStop6 { get; init; }
-        public GradientStop? SeekFillStop7 { get; init; }
         public GradientStop? SeekBackStop1 { get; init; }
         public GradientStop? SeekBackStop2 { get; init; }
         public GradientStop? SeekBackStop3 { get; init; }
-        public GradientStop? SeekBackStop4 { get; init; }
-        public GradientStop? SeekBackStop5 { get; init; }
-        public GradientStop? SeekHaloStop1 { get; init; }
-        public GradientStop? SeekHaloStop2 { get; init; }
-        public GradientStop? SeekHaloStop3 { get; init; }
-        public GradientStop? SeekHaloStop4 { get; init; }
-        public GradientStop? SeekHaloStop5 { get; init; }
-        public GradientStop? SeekRimStop1 { get; init; }
-        public GradientStop? SeekRimStop2 { get; init; }
-        public GradientStop? SeekRimStop3 { get; init; }
-        public GradientStop? SeekRimStop4 { get; init; }
-        public GradientStop? SeekRimStop5 { get; init; }
+        public GradientStop? SeekBackRimStop1 { get; init; }
+        public GradientStop? SeekBackRimStop2 { get; init; }
+        public GradientStop? SeekBackRimStop3 { get; init; }
+        public GradientStop? SeekFloorStop1 { get; init; }
+        public GradientStop? SeekFloorStop2 { get; init; }
         public GradientStop? FlatSeekFillStop1 { get; init; }
         public GradientStop? FlatSeekFillStop2 { get; init; }
         public GradientStop? FlatSeekFillStop3 { get; init; }
@@ -110,6 +101,20 @@ namespace DynamicIslandMedia.Helpers
         public TranslateTransform? LiquidBackPhaseTranslate { get; init; }
         public FrameworkElement? FlatPlayedBar { get; init; }
         public FrameworkElement? FlatPlayedGlow { get; init; }
+        public FrameworkElement? CompactAlbumArtHost { get; init; }
+        public ScaleTransform? CompactArtSwitchScale { get; init; }
+        public TranslateTransform? CompactArtSwitchTranslate { get; init; }
+        public FrameworkElement? CompactTrackTitleText { get; init; }
+        public TranslateTransform? CompactTitleSwitchTranslate { get; init; }
+        public FrameworkElement? CompactArtistText { get; init; }
+        public TranslateTransform? CompactArtistSwitchTranslate { get; init; }
+        public FrameworkElement? ExpandedAlbumArtInner { get; init; }
+        public ScaleTransform? ExpandedArtSwitchScale { get; init; }
+        public TranslateTransform? ExpandedArtSwitchTranslate { get; init; }
+        public FrameworkElement? ExpandedTrackTitleText { get; init; }
+        public TranslateTransform? ExpandedTitleSwitchTranslate { get; init; }
+        public FrameworkElement? ExpandedArtistText { get; init; }
+        public TranslateTransform? ExpandedArtistSwitchTranslate { get; init; }
         public RotateTransform? GradientRotate { get; init; }
         public TranslateTransform? GradientTranslate { get; init; }
         public ScaleTransform? GradientScale { get; init; }
@@ -140,14 +145,9 @@ namespace DynamicIslandMedia.Helpers
         public ScaleTransform? NoMediaExpandedScale { get; init; }
         public FrameworkElement? DormantExpandedGrid { get; init; }
         public ScaleTransform? DormantExpandedScale { get; init; }
-        public GradientStop? NoMediaDotStop1 { get; init; }
-        public GradientStop? NoMediaDotStop2 { get; init; }
-        public GradientStop? NoMediaVinylStop1 { get; init; }
-        public GradientStop? NoMediaVinylStop2 { get; init; }
-        public GradientStop? NoMediaSleeveStop1 { get; init; }
-        public GradientStop? NoMediaSleeveStop2 { get; init; }
-        public GradientStop? NoMediaEbbStop1 { get; init; }
-        public GradientStop? NoMediaEbbStop2 { get; init; }
+        public SolidColorBrush? PinActiveForegroundBrush { get; init; }
+        public SolidColorBrush? PinActiveBackgroundBrush { get; init; }
+        public SolidColorBrush? PinActiveBorderBrush { get; init; }
     }
 
     public sealed class IslandAnimationController
@@ -172,8 +172,8 @@ namespace DynamicIslandMedia.Helpers
 
         private const double BackgroundOvershootBleed = 6.0;
         private const double BackgroundHorizontalBleed = 54.0;
-        public const double SquigglyWavelength = 144.0;
-        public const double BackWaveWavelength = 112.0;
+        public const double SquigglyWavelength = 336.0;
+        public const double BackWaveWavelength = 418.0;
 
         private static readonly Color ActiveShellColor = Color.FromArgb(0xED, 0x0B, 0x0B, 0x10);
         private static readonly Color DormantDarkShellColor = Color.FromArgb(0xF0, 0x0A, 0x0A, 0x0A);
@@ -615,6 +615,7 @@ namespace DynamicIslandMedia.Helpers
             _isLightTheme = isLightTheme;
             int gen = ++_dormantGeneration;
 
+            FrameworkElement? mediaPill = _targets.MediaPillContent;
             FrameworkElement? idleContent = _targets.IdlePillContent;
             FrameworkElement? dormantContent = _targets.DormantPillContent;
             Border? compactBg = _targets.CompactAmbientBackground;
@@ -625,18 +626,27 @@ namespace DynamicIslandMedia.Helpers
 
             if (hasMedia)
             {
-                // Active media: collapse both idle and dormant layers and swiftly restore vibrant color
-                if (idleContent != null)
+                // Stage 1: Active media — smoothly crossfade out idle/dormant and bloom MediaPillContent in
+                if (!animate)
                 {
-                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    idleContent.Opacity = 0.0;
-                    idleContent.Visibility = Visibility.Collapsed;
+                    SetCompactLayerImmediate(idleContent, _targets.IdleContentScale, visible: false);
+                    SetCompactLayerImmediate(dormantContent, _targets.DormantContentScale, visible: false);
+                    SetCompactLayerImmediate(mediaPill, _targets.MediaPillScale, visible: true);
                 }
-                if (dormantContent != null)
+                else
                 {
-                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    dormantContent.Opacity = 0.0;
-                    dormantContent.Visibility = Visibility.Collapsed;
+                    var outEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    FadeOutCompactLayer(idleContent, _targets.IdleContentScale, gen, 200, 0.93, outEase);
+                    FadeOutCompactLayer(dormantContent, _targets.DormantContentScale, gen, 200, 0.93, outEase);
+
+                    if (mediaPill != null && (mediaPill.Visibility != Visibility.Visible || mediaPill.Opacity < 0.99))
+                    {
+                        FadeInCompactLayer(mediaPill, _targets.MediaPillScale, delayMs: 110, durationMs: 320, fromScale: 0.94, ease: outEase);
+                    }
+                    else
+                    {
+                        SetCompactLayerImmediate(mediaPill, _targets.MediaPillScale, visible: true);
+                    }
                 }
 
                 int wakeMs = animate && wasDormant ? 580 : 0;
@@ -646,36 +656,27 @@ namespace DynamicIslandMedia.Helpers
 
             if (!enteringDormant)
             {
-                // Stage 2: Colorful "No media playing" 15-second grace period
-                if (dormantContent != null)
+                // Stage 2: Colorful "No media playing" 15-second grace period — smooth Media -> NoMedia crossfade!
+                if (!animate)
                 {
-                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    dormantContent.Opacity = 0.0;
-                    dormantContent.Visibility = Visibility.Collapsed;
+                    SetCompactLayerImmediate(mediaPill, _targets.MediaPillScale, visible: false);
+                    SetCompactLayerImmediate(dormantContent, _targets.DormantContentScale, visible: false);
+                    SetCompactLayerImmediate(idleContent, _targets.IdleContentScale, visible: true);
                 }
-                if (idleContent != null)
+                else
                 {
-                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    idleContent.Visibility = Visibility.Visible;
-                    if (_targets.IdleContentScale != null)
+                    var idleOutEase = new SineEase { EasingMode = EasingMode.EaseInOut };
+                    var idleInEase = new SineEase { EasingMode = EasingMode.EaseOut };
+                    FadeOutCompactLayer(mediaPill, _targets.MediaPillScale, gen, 220, 0.94, idleOutEase);
+                    FadeOutCompactLayer(dormantContent, _targets.DormantContentScale, gen, 200, 0.94, idleOutEase);
+
+                    if (idleContent != null && (idleContent.Visibility != Visibility.Visible || idleContent.Opacity < 0.99))
                     {
-                        _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                        _targets.IdleContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                        _targets.IdleContentScale.ScaleX = 1.0;
-                        _targets.IdleContentScale.ScaleY = 1.0;
-                    }
-                    if (animate)
-                    {
-                        var fadeIn = new DoubleAnimation(idleContent.Opacity, 1.0, TimeSpan.FromMilliseconds(260))
-                        {
-                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                        };
-                        Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
-                        idleContent.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+                        FadeInCompactLayer(idleContent, _targets.IdleContentScale, delayMs: 140, durationMs: 300, fromScale: 0.94, ease: idleInEase);
                     }
                     else
                     {
-                        idleContent.Opacity = 1.0;
+                        SetCompactLayerImmediate(idleContent, _targets.IdleContentScale, visible: true);
                     }
                 }
 
@@ -690,33 +691,19 @@ namespace DynamicIslandMedia.Helpers
 
             if (!animate)
             {
-                if (idleContent != null)
-                {
-                    idleContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    idleContent.Opacity = 0.0;
-                    idleContent.Visibility = Visibility.Collapsed;
-                }
+                SetCompactLayerImmediate(mediaPill, _targets.MediaPillScale, visible: false);
+                SetCompactLayerImmediate(idleContent, _targets.IdleContentScale, visible: false);
                 if (compactBg != null)
                 {
                     compactBg.BeginAnimation(UIElement.OpacityProperty, null);
                     compactBg.Opacity = 0.0;
                     compactBg.Visibility = Visibility.Hidden;
                 }
-                if (dormantContent != null)
-                {
-                    dormantContent.BeginAnimation(UIElement.OpacityProperty, null);
-                    dormantContent.Visibility = Visibility.Visible;
-                    dormantContent.Opacity = 1.0;
-                    if (_targets.DormantContentScale != null)
-                    {
-                        _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                        _targets.DormantContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                        _targets.DormantContentScale.ScaleX = 1.0;
-                        _targets.DormantContentScale.ScaleY = 1.0;
-                    }
-                }
+                SetCompactLayerImmediate(dormantContent, _targets.DormantContentScale, visible: true);
                 return;
             }
+
+            SetCompactLayerImmediate(mediaPill, _targets.MediaPillScale, visible: false);
 
             var sineInOut = new SineEase { EasingMode = EasingMode.EaseInOut };
             var sineOut = new SineEase { EasingMode = EasingMode.EaseOut };
@@ -861,19 +848,114 @@ namespace DynamicIslandMedia.Helpers
             }
 
             bool isNoMediaToDormant = prevStage == ExpandedStage.NoMedia && nextStage == ExpandedStage.Dormant;
-            int outMs = isNoMediaToDormant ? 650 : 220;
-            int inDelayMs = isNoMediaToDormant ? 520 : 110;
-            int inMs = isNoMediaToDormant ? 980 : 300;
-            IEasingFunction outEase = isNoMediaToDormant
-                ? new SineEase { EasingMode = EasingMode.EaseInOut }
-                : new CubicEase { EasingMode = EasingMode.EaseOut };
-            IEasingFunction inEase = isNoMediaToDormant
-                ? new SineEase { EasingMode = EasingMode.EaseOut }
-                : new CubicEase { EasingMode = EasingMode.EaseOut };
+            int outMs = isNoMediaToDormant ? 650 : 260;
+            int inDelayMs = isNoMediaToDormant ? 520 : 150;
+            int inMs = isNoMediaToDormant ? 980 : 360;
+            IEasingFunction outEase = new SineEase { EasingMode = EasingMode.EaseInOut };
+            IEasingFunction inEase = new SineEase { EasingMode = EasingMode.EaseOut };
 
             AnimateExpandedLayer(mediaGrid, _targets.MediaExpandedScale, nextStage == ExpandedStage.Media, gen, outMs, inDelayMs, inMs, outEase, inEase);
             AnimateExpandedLayer(noMediaGrid, _targets.NoMediaExpandedScale, nextStage == ExpandedStage.NoMedia, gen, outMs, inDelayMs, inMs, outEase, inEase);
             AnimateExpandedLayer(dormantGrid, _targets.DormantExpandedScale, nextStage == ExpandedStage.Dormant, gen, outMs, inDelayMs, inMs, outEase, inEase);
+        }
+
+        private static void SetCompactLayerImmediate(FrameworkElement? layer, ScaleTransform? scale, bool visible)
+        {
+            if (layer == null) return;
+            layer.BeginAnimation(UIElement.OpacityProperty, null);
+            layer.Opacity = visible ? 1.0 : 0.0;
+            layer.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (scale != null)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+            }
+        }
+
+        private void FadeOutCompactLayer(
+            FrameworkElement? layer,
+            ScaleTransform? scale,
+            int gen,
+            int durationMs,
+            double toScale,
+            IEasingFunction ease)
+        {
+            if (layer == null) return;
+            if (layer.Visibility != Visibility.Visible || layer.Opacity <= 0.01)
+            {
+                SetCompactLayerImmediate(layer, scale, visible: false);
+                return;
+            }
+
+            var fadeOut = new DoubleAnimation(layer.Opacity, 0.0, TimeSpan.FromMilliseconds(durationMs))
+            {
+                EasingFunction = ease
+            };
+            Timeline.SetDesiredFrameRate(fadeOut, _morphFps);
+            fadeOut.Completed += (_, _) =>
+            {
+                if (gen == _dormantGeneration)
+                {
+                    SetCompactLayerImmediate(layer, scale, visible: false);
+                }
+            };
+            layer.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+
+            if (scale != null)
+            {
+                var sx = new DoubleAnimation(scale.ScaleX, toScale, TimeSpan.FromMilliseconds(durationMs)) { EasingFunction = ease };
+                var sy = new DoubleAnimation(scale.ScaleY, toScale, TimeSpan.FromMilliseconds(durationMs)) { EasingFunction = ease };
+                Timeline.SetDesiredFrameRate(sx, _morphFps);
+                Timeline.SetDesiredFrameRate(sy, _morphFps);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+            }
+        }
+
+        private void FadeInCompactLayer(
+            FrameworkElement layer,
+            ScaleTransform? scale,
+            int delayMs,
+            int durationMs,
+            double fromScale,
+            IEasingFunction ease)
+        {
+            layer.BeginAnimation(UIElement.OpacityProperty, null);
+            layer.Opacity = 0.0;
+            layer.Visibility = Visibility.Visible;
+
+            var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(durationMs))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                EasingFunction = ease
+            };
+            Timeline.SetDesiredFrameRate(fadeIn, _morphFps);
+            layer.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+
+            if (scale != null)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = fromScale;
+                scale.ScaleY = fromScale;
+
+                var sx = new DoubleAnimation(fromScale, 1.0, TimeSpan.FromMilliseconds(durationMs))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                    EasingFunction = ease
+                };
+                var sy = new DoubleAnimation(fromScale, 1.0, TimeSpan.FromMilliseconds(durationMs))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                    EasingFunction = ease
+                };
+                Timeline.SetDesiredFrameRate(sx, _morphFps);
+                Timeline.SetDesiredFrameRate(sy, _morphFps);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+            }
         }
 
         private static void SetExpandedLayerImmediate(FrameworkElement? layer, ScaleTransform? scale, bool visible)
@@ -1192,44 +1274,35 @@ namespace DynamicIslandMedia.Helpers
 
             Color fillMidTint = LerpColor(wave1, wave2, 0.45);
             Color fillLiftTint = LerpColor(wave2, Colors.White, 0.22);
-            Color fillCoreTint = LerpColor(wave1, Colors.White, 0.14);
 
-            Color seekFill1 = Color.FromArgb(58, wave1.R, wave1.G, wave1.B);
-            Color seekFill2 = Color.FromArgb(198, wave2.R, wave2.G, wave2.B);
-            Color seekFill3 = Color.FromArgb(52, fillMidTint.R, fillMidTint.G, fillMidTint.B);
-            Color seekFill4 = Color.FromArgb(182, fillLiftTint.R, fillLiftTint.G, fillLiftTint.B);
-            Color seekFill5 = Color.FromArgb(74, wave1.R, wave1.G, wave1.B);
-            Color seekFill6 = Color.FromArgb(208, fillCoreTint.R, fillCoreTint.G, fillCoreTint.B);
+            // Wave A: crisp translucent dual glass waves (~52% front revealing ~34% back cleanly)
+            Color seekFill1 = Color.FromArgb(133, wave1.R, wave1.G, wave1.B);
+            Color seekFill2 = Color.FromArgb(143, wave2.R, wave2.G, wave2.B);
 
-            Color backWave1 = Color.FromArgb(52, wave2.R, wave2.G, wave2.B);
-            Color backWave2 = Color.FromArgb(136, wave1.R, wave1.G, wave1.B);
-            Color backWave3 = Color.FromArgb(34, fillMidTint.R, fillMidTint.G, fillMidTint.B);
-            Color backWave4 = Color.FromArgb(118, wave2.R, wave2.G, wave2.B);
+            Color backWave1 = Color.FromArgb(87, wave2.R, wave2.G, wave2.B);
+            Color backWave2 = Color.FromArgb(94, wave1.R, wave1.G, wave1.B);
 
             Color haloTint1 = LerpColor(wave1, Colors.White, 0.24);
             Color haloTint2 = LerpColor(wave2, Colors.White, 0.24);
-            Color seekHalo1 = Color.FromArgb(72, haloTint1.R, haloTint1.G, haloTint1.B);
-            Color seekHalo2 = Color.FromArgb(162, haloTint2.R, haloTint2.G, haloTint2.B);
-            Color seekHalo3 = Color.FromArgb(54, haloTint1.R, haloTint1.G, haloTint1.B);
-            Color seekHalo4 = Color.FromArgb(148, haloTint2.R, haloTint2.G, haloTint2.B);
             Color flatGlow1 = Color.FromArgb(145, haloTint1.R, haloTint1.G, haloTint1.B);
             Color flatGlow2 = Color.FromArgb(145, haloTint2.R, haloTint2.G, haloTint2.B);
 
             Color rimTint1 = LerpColor(wave1, Colors.White, 0.56);
             Color rimTint2 = LerpColor(wave2, Colors.White, 0.56);
-            Color seekRim1 = Color.FromArgb(115, rimTint1.R, rimTint1.G, rimTint1.B);
-            Color seekRim2 = Color.FromArgb(232, rimTint2.R, rimTint2.G, rimTint2.B);
-            Color seekRim3 = Color.FromArgb(88, rimTint1.R, rimTint1.G, rimTint1.B);
-            Color seekRim4 = Color.FromArgb(214, rimTint2.R, rimTint2.G, rimTint2.B);
+            Color seekBackRim1 = Color.FromArgb(204, rimTint2.R, rimTint2.G, rimTint2.B);
+            Color seekBackRim2 = Color.FromArgb(220, rimTint1.R, rimTint1.G, rimTint1.B);
 
-            Color flatFill1 = Color.FromArgb(96, wave1.R, wave1.G, wave1.B);
-            Color flatFill2 = Color.FromArgb(208, wave2.R, wave2.G, wave2.B);
-            Color flatFill3 = Color.FromArgb(138, fillMidTint.R, fillMidTint.G, fillMidTint.B);
+            Color seekFloor1 = Color.FromArgb(184, wave1.R, wave1.G, wave1.B);
+            Color seekFloor2 = Color.FromArgb(217, wave2.R, wave2.G, wave2.B);
+
+            Color flatFill1 = Color.FromArgb(142, wave1.R, wave1.G, wave1.B);
+            Color flatFill2 = Color.FromArgb(210, wave2.R, wave2.G, wave2.B);
+            Color flatFill3 = Color.FromArgb(168, fillMidTint.R, fillMidTint.G, fillMidTint.B);
             Color flatFill4 = Color.FromArgb(218, fillLiftTint.R, fillLiftTint.G, fillLiftTint.B);
-            Color flatFill5 = Color.FromArgb(162, wave2.R, wave2.G, wave2.B);
+            Color flatFill5 = Color.FromArgb(186, wave2.R, wave2.G, wave2.B);
 
-            Color flatRim1 = Color.FromArgb(145, rimTint1.R, rimTint1.G, rimTint1.B);
-            Color flatRim2 = Color.FromArgb(215, rimTint2.R, rimTint2.G, rimTint2.B);
+            Color flatRim1 = Color.FromArgb(165, rimTint1.R, rimTint1.G, rimTint1.B);
+            Color flatRim2 = Color.FromArgb(224, rimTint2.R, rimTint2.G, rimTint2.B);
 
             Color thumbCoreTint = LerpColor(wave2, Colors.White, 0.38);
             Color thumbHalo1 = Color.FromArgb(148, thumbCoreTint.R, thumbCoreTint.G, thumbCoreTint.B);
@@ -1255,38 +1328,23 @@ namespace DynamicIslandMedia.Helpers
                     SetStopColorImmediate(_targets.IslandBorderStopMid, borderMid);
                     SetStopColorImmediate(_targets.IslandBorderStop2, border2);
 
-                    SetStopColorImmediate(_targets.NoMediaDotStop1, wave1);
-                    SetStopColorImmediate(_targets.NoMediaDotStop2, wave2);
-                    SetStopColorImmediate(_targets.NoMediaVinylStop1, wave1);
-                    SetStopColorImmediate(_targets.NoMediaVinylStop2, wave2);
-                    SetStopColorImmediate(_targets.NoMediaSleeveStop1, wave1);
-                    SetStopColorImmediate(_targets.NoMediaSleeveStop2, wave2);
-                    SetStopColorImmediate(_targets.NoMediaEbbStop1, wave1);
-                    SetStopColorImmediate(_targets.NoMediaEbbStop2, wave2);
+                    Color pinFg = LerpColor(wave1, Colors.White, 0.32);
+                    SetBrushColorImmediate(_targets.PinActiveForegroundBrush, pinFg);
+                    SetBrushColorImmediate(_targets.PinActiveBackgroundBrush, Color.FromArgb(0x2E, wave1.R, wave1.G, wave1.B));
+                    SetBrushColorImmediate(_targets.PinActiveBorderBrush, Color.FromArgb(0x58, pinFg.R, pinFg.G, pinFg.B));
                 }
 
                 SetStopColorImmediate(_targets.SeekFillStop1, seekFill1);
                 SetStopColorImmediate(_targets.SeekFillStop2, seekFill2);
-                SetStopColorImmediate(_targets.SeekFillStop3, seekFill3);
-                SetStopColorImmediate(_targets.SeekFillStop4, seekFill4);
-                SetStopColorImmediate(_targets.SeekFillStop5, seekFill5);
-                SetStopColorImmediate(_targets.SeekFillStop6, seekFill6);
-                SetStopColorImmediate(_targets.SeekFillStop7, seekFill1);
+                SetStopColorImmediate(_targets.SeekFillStop3, seekFill1);
                 SetStopColorImmediate(_targets.SeekBackStop1, backWave1);
                 SetStopColorImmediate(_targets.SeekBackStop2, backWave2);
-                SetStopColorImmediate(_targets.SeekBackStop3, backWave3);
-                SetStopColorImmediate(_targets.SeekBackStop4, backWave4);
-                SetStopColorImmediate(_targets.SeekBackStop5, backWave1);
-                SetStopColorImmediate(_targets.SeekHaloStop1, seekHalo1);
-                SetStopColorImmediate(_targets.SeekHaloStop2, seekHalo2);
-                SetStopColorImmediate(_targets.SeekHaloStop3, seekHalo3);
-                SetStopColorImmediate(_targets.SeekHaloStop4, seekHalo4);
-                SetStopColorImmediate(_targets.SeekHaloStop5, seekHalo1);
-                SetStopColorImmediate(_targets.SeekRimStop1, seekRim1);
-                SetStopColorImmediate(_targets.SeekRimStop2, seekRim2);
-                SetStopColorImmediate(_targets.SeekRimStop3, seekRim3);
-                SetStopColorImmediate(_targets.SeekRimStop4, seekRim4);
-                SetStopColorImmediate(_targets.SeekRimStop5, seekRim1);
+                SetStopColorImmediate(_targets.SeekBackStop3, backWave1);
+                SetStopColorImmediate(_targets.SeekBackRimStop1, seekBackRim1);
+                SetStopColorImmediate(_targets.SeekBackRimStop2, seekBackRim2);
+                SetStopColorImmediate(_targets.SeekBackRimStop3, seekBackRim1);
+                SetStopColorImmediate(_targets.SeekFloorStop1, seekFloor1);
+                SetStopColorImmediate(_targets.SeekFloorStop2, seekFloor2);
                 SetStopColorImmediate(_targets.FlatSeekFillStop1, flatFill1);
                 SetStopColorImmediate(_targets.FlatSeekFillStop2, flatFill2);
                 SetStopColorImmediate(_targets.FlatSeekFillStop3, flatFill3);
@@ -1341,14 +1399,10 @@ namespace DynamicIslandMedia.Helpers
 
             if (!_isDormant)
             {
-                SetStopColorImmediate(_targets.NoMediaDotStop1, wave1);
-                SetStopColorImmediate(_targets.NoMediaDotStop2, wave2);
-                SetStopColorImmediate(_targets.NoMediaVinylStop1, wave1);
-                SetStopColorImmediate(_targets.NoMediaVinylStop2, wave2);
-                SetStopColorImmediate(_targets.NoMediaSleeveStop1, wave1);
-                SetStopColorImmediate(_targets.NoMediaSleeveStop2, wave2);
-                SetStopColorImmediate(_targets.NoMediaEbbStop1, wave1);
-                SetStopColorImmediate(_targets.NoMediaEbbStop2, wave2);
+                Color pinFg = LerpColor(wave1, Colors.White, 0.32);
+                AnimateBrushColor(_targets.PinActiveForegroundBrush, pinFg, dur, ease, _morphFps);
+                AnimateBrushColor(_targets.PinActiveBackgroundBrush, Color.FromArgb(0x2E, wave1.R, wave1.G, wave1.B), dur, ease, _morphFps);
+                AnimateBrushColor(_targets.PinActiveBorderBrush, Color.FromArgb(0x58, pinFg.R, pinFg.G, pinFg.B), dur, ease, _morphFps);
 
                 bool volumeHudVisible = _targets.VolumeHudBorder is { Visibility: Visibility.Visible } vhud && vhud.Opacity > 0.01;
                 if (volumeHudVisible)
@@ -1368,26 +1422,15 @@ namespace DynamicIslandMedia.Helpers
             {
                 AnimateStopColor(_targets.SeekFillStop1, seekFill1, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.SeekFillStop2, seekFill2, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekFillStop3, seekFill3, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekFillStop4, seekFill4, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekFillStop5, seekFill5, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekFillStop6, seekFill6, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekFillStop7, seekFill1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekFillStop3, seekFill1, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.SeekBackStop1, backWave1, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.SeekBackStop2, backWave2, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekBackStop3, backWave3, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekBackStop4, backWave4, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekBackStop5, backWave1, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekHaloStop1, seekHalo1, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekHaloStop2, seekHalo2, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekHaloStop3, seekHalo3, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekHaloStop4, seekHalo4, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekHaloStop5, seekHalo1, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekRimStop1, seekRim1, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekRimStop2, seekRim2, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekRimStop3, seekRim3, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekRimStop4, seekRim4, dur, ease, waterColorFps);
-                AnimateStopColor(_targets.SeekRimStop5, seekRim1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekBackStop3, backWave1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekBackRimStop1, seekBackRim1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekBackRimStop2, seekBackRim2, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekBackRimStop3, seekBackRim1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekFloorStop1, seekFloor1, dur, ease, waterColorFps);
+                AnimateStopColor(_targets.SeekFloorStop2, seekFloor2, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.FlatSeekFillStop1, flatFill1, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.FlatSeekFillStop2, flatFill2, dur, ease, waterColorFps);
                 AnimateStopColor(_targets.FlatSeekFillStop3, flatFill3, dur, ease, waterColorFps);
@@ -1414,26 +1457,15 @@ namespace DynamicIslandMedia.Helpers
             {
                 SetStopColorImmediate(_targets.SeekFillStop1, seekFill1);
                 SetStopColorImmediate(_targets.SeekFillStop2, seekFill2);
-                SetStopColorImmediate(_targets.SeekFillStop3, seekFill3);
-                SetStopColorImmediate(_targets.SeekFillStop4, seekFill4);
-                SetStopColorImmediate(_targets.SeekFillStop5, seekFill5);
-                SetStopColorImmediate(_targets.SeekFillStop6, seekFill6);
-                SetStopColorImmediate(_targets.SeekFillStop7, seekFill1);
+                SetStopColorImmediate(_targets.SeekFillStop3, seekFill1);
                 SetStopColorImmediate(_targets.SeekBackStop1, backWave1);
                 SetStopColorImmediate(_targets.SeekBackStop2, backWave2);
-                SetStopColorImmediate(_targets.SeekBackStop3, backWave3);
-                SetStopColorImmediate(_targets.SeekBackStop4, backWave4);
-                SetStopColorImmediate(_targets.SeekBackStop5, backWave1);
-                SetStopColorImmediate(_targets.SeekHaloStop1, seekHalo1);
-                SetStopColorImmediate(_targets.SeekHaloStop2, seekHalo2);
-                SetStopColorImmediate(_targets.SeekHaloStop3, seekHalo3);
-                SetStopColorImmediate(_targets.SeekHaloStop4, seekHalo4);
-                SetStopColorImmediate(_targets.SeekHaloStop5, seekHalo1);
-                SetStopColorImmediate(_targets.SeekRimStop1, seekRim1);
-                SetStopColorImmediate(_targets.SeekRimStop2, seekRim2);
-                SetStopColorImmediate(_targets.SeekRimStop3, seekRim3);
-                SetStopColorImmediate(_targets.SeekRimStop4, seekRim4);
-                SetStopColorImmediate(_targets.SeekRimStop5, seekRim1);
+                SetStopColorImmediate(_targets.SeekBackStop3, backWave1);
+                SetStopColorImmediate(_targets.SeekBackRimStop1, seekBackRim1);
+                SetStopColorImmediate(_targets.SeekBackRimStop2, seekBackRim2);
+                SetStopColorImmediate(_targets.SeekBackRimStop3, seekBackRim1);
+                SetStopColorImmediate(_targets.SeekFloorStop1, seekFloor1);
+                SetStopColorImmediate(_targets.SeekFloorStop2, seekFloor2);
                 SetStopColorImmediate(_targets.FlatSeekFillStop1, flatFill1);
                 SetStopColorImmediate(_targets.FlatSeekFillStop2, flatFill2);
                 SetStopColorImmediate(_targets.FlatSeekFillStop3, flatFill3);
@@ -2540,8 +2572,9 @@ namespace DynamicIslandMedia.Helpers
             int targetFps = Math.Max(24, _waterFps);
             if (_targets.SquigglyPhaseTranslate != null)
             {
+                // Front wave drifts LEFT over a 336px non-repeating super-period (~30 px/s)
                 double wrappedX = WrapNegative(_targets.SquigglyPhaseTranslate.X, SquigglyWavelength);
-                var frontAnim = new DoubleAnimation(wrappedX, wrappedX - SquigglyWavelength, TimeSpan.FromMilliseconds(3400))
+                var frontAnim = new DoubleAnimation(wrappedX, wrappedX - SquigglyWavelength, TimeSpan.FromMilliseconds(11200))
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 };
@@ -2551,8 +2584,9 @@ namespace DynamicIslandMedia.Helpers
 
             if (_targets.LiquidBackPhaseTranslate != null)
             {
-                double wrappedBackX = WrapPositive(_targets.LiquidBackPhaseTranslate.X, BackWaveWavelength);
-                var backAnim = new DoubleAnimation(wrappedBackX, wrappedBackX + BackWaveWavelength, TimeSpan.FromMilliseconds(4900))
+                // Back wave drifts RIGHT over a coprime 418px super-period (~26.5 px/s)
+                double wrappedBackX = WrapNegative(_targets.LiquidBackPhaseTranslate.X, BackWaveWavelength);
+                var backAnim = new DoubleAnimation(wrappedBackX, wrappedBackX + BackWaveWavelength, TimeSpan.FromMilliseconds(15800))
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 };
@@ -2575,7 +2609,7 @@ namespace DynamicIslandMedia.Helpers
             }
             if (_targets.LiquidBackPhaseTranslate != null)
             {
-                double currentBackX = WrapPositive(_targets.LiquidBackPhaseTranslate.X, BackWaveWavelength);
+                double currentBackX = WrapNegative(_targets.LiquidBackPhaseTranslate.X, BackWaveWavelength);
                 _targets.LiquidBackPhaseTranslate.BeginAnimation(TranslateTransform.XProperty, null);
                 _targets.LiquidBackPhaseTranslate.X = currentBackX;
             }
@@ -2980,6 +3014,195 @@ namespace DynamicIslandMedia.Helpers
             if (elapsedMs <= startMs) return 0.0;
             if (elapsedMs >= endMs) return 1.0;
             return (elapsedMs - startMs) / (endMs - startMs);
+        }
+
+        /// <summary>
+        /// Plays a silky, staggered, directional track-switch glide (~370–400ms QuarticEase EaseOut)
+        /// for both Compact Pill and Expanded Card. Completely interruptible on rapid skipping
+        /// and never delays data binding or drops into a stuck hidden state.
+        /// </summary>
+        public void PlayTrackSwitchTransition(bool isExpanded, int direction = 1)
+        {
+            static void SnapClean(
+                FrameworkElement? art,
+                ScaleTransform? artScale,
+                TranslateTransform? artTranslate,
+                FrameworkElement? title,
+                TranslateTransform? titleTranslate,
+                FrameworkElement? artist,
+                TranslateTransform? artistTranslate)
+            {
+                if (art != null)
+                {
+                    art.BeginAnimation(UIElement.OpacityProperty, null);
+                    art.Opacity = 1.0;
+                }
+                if (artScale != null)
+                {
+                    artScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    artScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    artScale.ScaleX = 1.0;
+                    artScale.ScaleY = 1.0;
+                }
+                if (artTranslate != null)
+                {
+                    artTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                    artTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                    artTranslate.X = 0.0;
+                    artTranslate.Y = 0.0;
+                }
+                if (title != null)
+                {
+                    title.BeginAnimation(UIElement.OpacityProperty, null);
+                    title.Opacity = 1.0;
+                }
+                if (titleTranslate != null)
+                {
+                    titleTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                    titleTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                    titleTranslate.X = 0.0;
+                    titleTranslate.Y = 0.0;
+                }
+                if (artist != null)
+                {
+                    artist.BeginAnimation(UIElement.OpacityProperty, null);
+                    artist.Opacity = 1.0;
+                }
+                if (artistTranslate != null)
+                {
+                    artistTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                    artistTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                    artistTranslate.X = 0.0;
+                    artistTranslate.Y = 0.0;
+                }
+            }
+
+            void AnimateLine(
+                FrameworkElement? elem,
+                TranslateTransform? translate,
+                double fromX,
+                double fromY,
+                int durationMs,
+                int delayMs,
+                IEasingFunction ease)
+            {
+                var dur = TimeSpan.FromMilliseconds(durationMs);
+                var begin = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : TimeSpan.Zero;
+
+                if (elem != null)
+                {
+                    elem.BeginAnimation(UIElement.OpacityProperty, null);
+                    elem.Opacity = 0.06;
+                    var op = new DoubleAnimation(0.06, 1.0, dur)
+                    {
+                        BeginTime = begin,
+                        EasingFunction = ease
+                    };
+                    Timeline.SetDesiredFrameRate(op, _morphFps);
+                    elem.BeginAnimation(UIElement.OpacityProperty, op);
+                }
+
+                if (translate != null)
+                {
+                    translate.BeginAnimation(TranslateTransform.XProperty, null);
+                    translate.BeginAnimation(TranslateTransform.YProperty, null);
+                    translate.X = fromX;
+                    translate.Y = fromY;
+
+                    var ax = new DoubleAnimation(fromX, 0.0, dur)
+                    {
+                        BeginTime = begin,
+                        EasingFunction = ease
+                    };
+                    var ay = new DoubleAnimation(fromY, 0.0, dur)
+                    {
+                        BeginTime = begin,
+                        EasingFunction = ease
+                    };
+                    Timeline.SetDesiredFrameRate(ax, _morphFps);
+                    Timeline.SetDesiredFrameRate(ay, _morphFps);
+                    translate.BeginAnimation(TranslateTransform.XProperty, ax);
+                    translate.BeginAnimation(TranslateTransform.YProperty, ay);
+                }
+            }
+
+            double dir = direction < 0 ? -1.0 : 1.0;
+            var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
+
+            if (isExpanded)
+            {
+                SnapClean(
+                    _targets.CompactAlbumArtHost,
+                    _targets.CompactArtSwitchScale,
+                    _targets.CompactArtSwitchTranslate,
+                    _targets.CompactTrackTitleText,
+                    _targets.CompactTitleSwitchTranslate,
+                    _targets.CompactArtistText,
+                    _targets.CompactArtistSwitchTranslate);
+
+                var artDur = TimeSpan.FromMilliseconds(400);
+                if (_targets.ExpandedAlbumArtInner != null)
+                {
+                    var artOp = new DoubleAnimation(0.20, 1.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(artOp, _morphFps);
+                    _targets.ExpandedAlbumArtInner.BeginAnimation(UIElement.OpacityProperty, artOp);
+                }
+                if (_targets.ExpandedArtSwitchScale != null)
+                {
+                    var sx = new DoubleAnimation(0.88, 1.0, artDur) { EasingFunction = ease };
+                    var sy = new DoubleAnimation(0.88, 1.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(sx, _morphFps);
+                    Timeline.SetDesiredFrameRate(sy, _morphFps);
+                    _targets.ExpandedArtSwitchScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                    _targets.ExpandedArtSwitchScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                }
+                if (_targets.ExpandedArtSwitchTranslate != null)
+                {
+                    var ax = new DoubleAnimation(dir * 12.0, 0.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(ax, _morphFps);
+                    _targets.ExpandedArtSwitchTranslate.BeginAnimation(TranslateTransform.XProperty, ax);
+                }
+
+                AnimateLine(_targets.ExpandedTrackTitleText, _targets.ExpandedTitleSwitchTranslate, dir * 16.0, 3.0, 380, 0, ease);
+                AnimateLine(_targets.ExpandedArtistText, _targets.ExpandedArtistSwitchTranslate, dir * 14.0, 3.0, 380, 45, ease);
+            }
+            else
+            {
+                SnapClean(
+                    _targets.ExpandedAlbumArtInner,
+                    _targets.ExpandedArtSwitchScale,
+                    _targets.ExpandedArtSwitchTranslate,
+                    _targets.ExpandedTrackTitleText,
+                    _targets.ExpandedTitleSwitchTranslate,
+                    _targets.ExpandedArtistText,
+                    _targets.ExpandedArtistSwitchTranslate);
+
+                var artDur = TimeSpan.FromMilliseconds(370);
+                if (_targets.CompactAlbumArtHost != null)
+                {
+                    var artOp = new DoubleAnimation(0.22, 1.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(artOp, _morphFps);
+                    _targets.CompactAlbumArtHost.BeginAnimation(UIElement.OpacityProperty, artOp);
+                }
+                if (_targets.CompactArtSwitchScale != null)
+                {
+                    var sx = new DoubleAnimation(0.84, 1.0, artDur) { EasingFunction = ease };
+                    var sy = new DoubleAnimation(0.84, 1.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(sx, _morphFps);
+                    Timeline.SetDesiredFrameRate(sy, _morphFps);
+                    _targets.CompactArtSwitchScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+                    _targets.CompactArtSwitchScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+                }
+                if (_targets.CompactArtSwitchTranslate != null)
+                {
+                    var ax = new DoubleAnimation(dir * 8.0, 0.0, artDur) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(ax, _morphFps);
+                    _targets.CompactArtSwitchTranslate.BeginAnimation(TranslateTransform.XProperty, ax);
+                }
+
+                AnimateLine(_targets.CompactTrackTitleText, _targets.CompactTitleSwitchTranslate, dir * 13.0, 2.5, 350, 0, ease);
+                AnimateLine(_targets.CompactArtistText, _targets.CompactArtistSwitchTranslate, dir * 11.0, 2.5, 350, 40, ease);
+            }
         }
 
         private static double CubicOut(double t)
