@@ -17,8 +17,29 @@ namespace DynamicIslandMedia.Helpers
         private static extern bool DestroyIcon(IntPtr handle);
 
         private static Icon? _cachedIcon;
-        private static Icon? _cachedIconOff;
+        private static Icon? _cachedTrayDarkOn;
+        private static Icon? _cachedTrayDarkOff;
+        private static Icon? _cachedTrayLightOn;
+        private static Icon? _cachedTrayLightOff;
         private static ImageSource? _cachedFallbackArt;
+
+        private static bool IsWindowsTaskbarLight()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                if (key?.GetValue("SystemUsesLightTheme") is int val)
+                {
+                    return val != 0;
+                }
+            }
+            catch
+            {
+                // Default to dark taskbar if registry unavailable
+            }
+            return false;
+        }
 
         /// <summary>
         /// Returns the application icon. First checks Assets/app_icon.ico, and if missing or invalid,
@@ -68,36 +89,41 @@ namespace DynamicIslandMedia.Helpers
         }
 
         /// <summary>
-        /// Returns the dynamic tray icon based on master enabled state.
-        /// State 1 (ON): Standard clean music note icon.
-        /// State 2 (OFF): The same music note icon overlaid with a crisp white diagonal strike-through slash.
+        /// Returns the sculpted monochrome B3 Dual-Layer Wave-Beam Note tray icon,
+        /// automatically adapting between luminous pearl (Dark Taskbar) and deep ink-obsidian (Light Taskbar).
+        /// State 1 (ON): Sculpted 2-layer monochrome wave-beam note.
+        /// State 2 (OFF): Dimmed note with crisp matching diagonal strike-through slash.
         /// </summary>
         public static Icon GetTrayIcon(bool isEnabled)
         {
+            bool isLightTaskbar = IsWindowsTaskbarLight();
+
+            if (isLightTaskbar)
+            {
+                if (isEnabled)
+                {
+                    return _cachedTrayLightOn ??= GenerateProceduralMusicIcon(32, isLightTaskbar: true);
+                }
+                return _cachedTrayLightOff ??= CreateStrikeThroughIcon(
+                    _cachedTrayLightOn ??= GenerateProceduralMusicIcon(32, isLightTaskbar: true),
+                    32,
+                    isLightTaskbar: true);
+            }
+
             if (isEnabled)
             {
-                return GetAppIcon();
+                return _cachedTrayDarkOn ??= GenerateProceduralMusicIcon(32, isLightTaskbar: false);
             }
-
-            if (_cachedIconOff != null)
-                return _cachedIconOff;
-
-            try
-            {
-                var baseIcon = GetAppIcon();
-                _cachedIconOff = CreateStrikeThroughIcon(baseIcon);
-                return _cachedIconOff;
-            }
-            catch
-            {
-                return GetAppIcon();
-            }
+            return _cachedTrayDarkOff ??= CreateStrikeThroughIcon(
+                _cachedTrayDarkOn ??= GenerateProceduralMusicIcon(32, isLightTaskbar: false),
+                32,
+                isLightTaskbar: false);
         }
 
         /// <summary>
-        /// Overlays a crisp white diagonal strike-through / slash line over the base icon to indicate disabled state.
+        /// Overlays a crisp theme-aware diagonal strike-through slash over the dimmed base icon.
         /// </summary>
-        public static Icon CreateStrikeThroughIcon(Icon baseIcon, int size = 32)
+        public static Icon CreateStrikeThroughIcon(Icon baseIcon, int size = 32, bool isLightTaskbar = false)
         {
             using var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -107,17 +133,35 @@ namespace DynamicIslandMedia.Helpers
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.Transparent);
 
-                // Draw base icon
-                g.DrawIcon(baseIcon, new Rectangle(0, 0, size, size));
+                // Draw base icon dimmed (~38% opacity) so the diagonal slash reads cleanly at 16–32px
+                using (var baseBmp = baseIcon.ToBitmap())
+                using (var attrs = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    var matrix = new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.38f };
+                    attrs.SetColorMatrix(matrix);
+                    g.DrawImage(
+                        baseBmp,
+                        new Rectangle(0, 0, size, size),
+                        0, 0, baseBmp.Width, baseBmp.Height,
+                        GraphicsUnit.Pixel,
+                        attrs);
+                }
 
-                // Diagonal strike-through line
-                float x1 = size * 0.16f;
-                float y1 = size * 0.16f;
-                float x2 = size * 0.84f;
-                float y2 = size * 0.84f;
+                // Crisp Windows 11 proportional diagonal slash (matching 24x24 viewBox)
+                float s = size / 24f;
+                float x1 = 4f * s;
+                float y1 = 4f * s;
+                float x2 = 20f * s;
+                float y2 = 20f * s;
 
-                // Subtle dark shadow outline behind slash for high-contrast on any Windows theme
-                using (var shadowPen = new Pen(Color.FromArgb(220, 15, 15, 20), 4.2f)
+                Color outlineColor = isLightTaskbar
+                    ? Color.FromArgb(235, 238, 242, 247)
+                    : Color.FromArgb(235, 24, 26, 34);
+                Color slashColor = isLightTaskbar
+                    ? Color.FromArgb(255, 24, 24, 27)
+                    : Color.FromArgb(255, 244, 244, 245);
+
+                using (var shadowPen = new Pen(outlineColor, 3.3f * s)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
@@ -126,14 +170,13 @@ namespace DynamicIslandMedia.Helpers
                     g.DrawLine(shadowPen, x1, y1, x2, y2);
                 }
 
-                // Crisp bright white slash line
-                using (var whitePen = new Pen(Color.FromArgb(255, 255, 255, 255), 2.4f)
+                using (var slashPen = new Pen(slashColor, 1.8f * s)
                 {
                     StartCap = LineCap.Round,
                     EndCap = LineCap.Round
                 })
                 {
-                    g.DrawLine(whitePen, x1, y1, x2, y2);
+                    g.DrawLine(slashPen, x1, y1, x2, y2);
                 }
             }
 
@@ -149,69 +192,135 @@ namespace DynamicIslandMedia.Helpers
             }
         }
 
+        private static GraphicsPath CreateRoundedRectPath(float x, float y, float w, float h, float r)
+        {
+            var path = new GraphicsPath();
+            float d = r * 2f;
+            path.AddArc(x, y, d, d, 180f, 90f);
+            path.AddArc(x + w - d, y, d, d, 270f, 90f);
+            path.AddArc(x + w - d, y + h - d, d, d, 0f, 90f);
+            path.AddArc(x, y + h - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+
         /// <summary>
-        /// Procedurally generates a Windows 11 style musical note icon with a completely transparent
-        /// background and a scaled-up, bold glyph for crisp visibility on the Windows taskbar.
+        /// Procedurally generates the 4x-supersampled Concept 1 Spirit Emblem Tile tray icon:
+        /// Full-bleed twilight obsidian glass squircle (matching flagship tray icons like Armoury Crate)
+        /// with Spirit Blossom Moonlit Wisteria beveled rim and bold sculpted M2 wave-beam note.
         /// </summary>
-        public static Icon GenerateProceduralMusicIcon(int size = 32)
+        public static Icon GenerateProceduralMusicIcon(int size = 32, bool isLightTaskbar = false)
         {
             try
             {
-                using var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(bmp))
+                int ss = Math.Min(256, size * 4);
+                using var hi = new Bitmap(ss, ss, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(hi))
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.Clear(Color.Transparent);
 
-                    // Vibrant high-contrast gradient for the note
-                    using var noteBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
-                        new PointF(0, 0),
-                        new PointF(size, size),
-                        Color.FromArgb(255, 56, 189, 248), // Bright sky blue
-                        Color.FromArgb(255, 192, 132, 252) // Vibrant violet
-                    );
+                    float s = ss / 100f;
+                    Color c1 = Color.FromArgb(255, 103, 232, 249); // #67E8F9 Moonlit Cyan
+                    Color c2 = Color.FromArgb(255, 196, 181, 253); // #C4B5FD Twilight Wisteria
+                    Color c3 = Color.FromArgb(255, 251, 207, 232); // #FBCFE8 Blossom Rose
 
-                    float s = size / 100f;
+                    // 1) Full-bleed twilight obsidian glass squircle (4..96, r=22)
+                    using (var sqPath = CreateRoundedRectPath(4f * s, 4f * s, 92f * s, 92f * s, 22f * s))
+                    {
+                        using (var bgBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                            new PointF(0f, 0f),
+                            new PointF(ss, ss),
+                            Color.FromArgb(255, 28, 34, 60),
+                            Color.FromArgb(255, 12, 14, 28)))
+                        {
+                            g.FillPath(bgBrush, sqPath);
+                        }
 
-                    // Bold tilted note heads (occupying bottom area, scaled up)
-                    // Left note head
-                    var leftHeadRect = new RectangleF(10f * s, 64f * s, 32f * s, 26f * s);
+                        // 2) Subtle Moonlit Cyan radial bloom inside upper-left
+                        using (var glowPath = new GraphicsPath())
+                        {
+                            glowPath.AddEllipse(-18f * s, -18f * s, 116f * s, 116f * s);
+                            using var pgb = new PathGradientBrush(glowPath)
+                            {
+                                CenterPoint = new PointF(35f * s, 28f * s),
+                                CenterColor = Color.FromArgb(72, 103, 232, 249),
+                                SurroundColors = new[] { Color.FromArgb(0, 251, 207, 232) }
+                            };
+                            g.SetClip(sqPath);
+                            g.FillPath(pgb, glowPath);
+                            g.ResetClip();
+                        }
+
+                        // 3) Spirit Blossom beveled rim (slightly stronger on Light Taskbar for crisp edge)
+                        int rimA1 = isLightTaskbar ? 175 : 145;
+                        int rimA2 = isLightTaskbar ? 145 : 112;
+                        using (var rimBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                            new PointF(0f, 0f),
+                            new PointF(ss, ss),
+                            Color.FromArgb(rimA1, 103, 232, 249),
+                            Color.FromArgb(rimA2, 251, 207, 232)))
+                        using (var rimPen = new Pen(rimBrush, 3.2f * s))
+                        {
+                            g.DrawPath(rimPen, sqPath);
+                        }
+                    }
+
+                    // 4) Bold sculpted M2 Wave-Beam Note centered inside the tile
+                    using var gradBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                        new PointF(20f * s, 20f * s),
+                        new PointF(80f * s, 80f * s),
+                        c1,
+                        c3);
+                    gradBrush.InterpolationColors = new ColorBlend(3)
+                    {
+                        Colors = new[] { c1, c2, c3 },
+                        Positions = new[] { 0.0f, 0.52f, 1.0f }
+                    };
+
+                    using (var path = new GraphicsPath())
+                    using (var pen = new Pen(gradBrush, 8.2f * s)
+                    {
+                        StartCap = LineCap.Round,
+                        EndCap = LineCap.Round,
+                        LineJoin = LineJoin.Round
+                    })
+                    {
+                        path.AddLine(40f * s, 67f * s, 40f * s, 28f * s);
+                        path.AddBezier(
+                            40f * s, 28f * s,
+                            51f * s, 19f * s,
+                            64f * s, 34f * s,
+                            75f * s, 24f * s);
+                        path.AddLine(75f * s, 24f * s, 75f * s, 59f * s);
+                        g.DrawPath(pen, path);
+                    }
+
+                    using var bLeft = new SolidBrush(c1);
+                    using var bRight = new SolidBrush(c3);
+
                     var state = g.Save();
-                    g.TranslateTransform(leftHeadRect.X + leftHeadRect.Width / 2, leftHeadRect.Y + leftHeadRect.Height / 2);
-                    g.RotateTransform(-20f);
-                    g.FillEllipse(noteBrush, -leftHeadRect.Width / 2, -leftHeadRect.Height / 2, leftHeadRect.Width, leftHeadRect.Height);
+                    g.TranslateTransform(31.5f * s, 70f * s);
+                    g.RotateTransform(-18f);
+                    g.FillEllipse(bLeft, -12f * s, -9f * s, 24f * s, 18f * s);
                     g.Restore(state);
 
-                    // Right note head
-                    var rightHeadRect = new RectangleF(58f * s, 50f * s, 32f * s, 26f * s);
                     state = g.Save();
-                    g.TranslateTransform(rightHeadRect.X + rightHeadRect.Width / 2, rightHeadRect.Y + rightHeadRect.Height / 2);
-                    g.RotateTransform(-20f);
-                    g.FillEllipse(noteBrush, -rightHeadRect.Width / 2, -rightHeadRect.Height / 2, rightHeadRect.Width, rightHeadRect.Height);
+                    g.TranslateTransform(66.5f * s, 61.5f * s);
+                    g.RotateTransform(-18f);
+                    g.FillEllipse(bRight, -12f * s, -9f * s, 24f * s, 18f * s);
                     g.Restore(state);
+                }
 
-                    // Bold stems
-                    float stemWidth = Math.Max(2f, 9.5f * s);
-                    using var stemPen = new Pen(noteBrush, stemWidth)
-                    {
-                        StartCap = LineCap.Round,
-                        EndCap = LineCap.Flat
-                    };
-                    // Left stem
-                    g.DrawLine(stemPen, 38f * s, 72f * s, 38f * s, 16f * s);
-                    // Right stem
-                    g.DrawLine(stemPen, 86f * s, 58f * s, 86f * s, 6f * s);
-
-                    // Bold connecting beam
-                    float beamWidth = Math.Max(3f, 13f * s);
-                    using var beamPen = new Pen(noteBrush, beamWidth)
-                    {
-                        StartCap = LineCap.Round,
-                        EndCap = LineCap.Round
-                    };
-                    g.DrawLine(beamPen, 35f * s, 17f * s, 88f * s, 7f * s);
+                using var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var go = Graphics.FromImage(bmp))
+                {
+                    go.SmoothingMode = SmoothingMode.HighQuality;
+                    go.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    go.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    go.DrawImage(hi, 0, 0, size, size);
                 }
 
                 IntPtr hIcon = bmp.GetHicon();
@@ -236,41 +345,35 @@ namespace DynamicIslandMedia.Helpers
         /// </summary>
         public static void Cleanup()
         {
-            try
+            static void DisposeSafe(ref Icon? icon)
             {
-                if (_cachedIcon != null && !ReferenceEquals(_cachedIcon, SystemIcons.Application))
+                try
                 {
-                    _cachedIcon.Dispose();
+                    if (icon != null && !ReferenceEquals(icon, SystemIcons.Application))
+                    {
+                        icon.Dispose();
+                    }
                 }
-            }
-            catch
-            {
-                // Ignore disposal errors on shutdown
-            }
-            finally
-            {
-                _cachedIcon = null;
+                catch
+                {
+                    // Ignore disposal errors on shutdown
+                }
+                finally
+                {
+                    icon = null;
+                }
             }
 
-            try
-            {
-                if (_cachedIconOff != null && !ReferenceEquals(_cachedIconOff, SystemIcons.Application))
-                {
-                    _cachedIconOff.Dispose();
-                }
-            }
-            catch
-            {
-                // Ignore disposal errors on shutdown
-            }
-            finally
-            {
-                _cachedIconOff = null;
-            }
+            DisposeSafe(ref _cachedIcon);
+            DisposeSafe(ref _cachedTrayDarkOn);
+            DisposeSafe(ref _cachedTrayDarkOff);
+            DisposeSafe(ref _cachedTrayLightOn);
+            DisposeSafe(ref _cachedTrayLightOff);
         }
 
         /// <summary>
-        /// Provides a clean vector WPF ImageSource used as fallback when media has no album artwork.
+        /// Provides a crisp vector WPF ImageSource (Spirit Blossom Akana Dusk M2 Wave-Beam Note)
+        /// used as fallback when media has no album artwork.
         /// </summary>
         public static ImageSource GetFallbackAlbumArt()
         {
@@ -279,39 +382,56 @@ namespace DynamicIslandMedia.Helpers
 
             var group = new DrawingGroup();
 
-            // Background subtle rounded rect
+            // Moonlit Wisteria twilight rounded rect
             var bgBrush = new System.Windows.Media.LinearGradientBrush(
-                System.Windows.Media.Color.FromRgb(28, 28, 36),
-                System.Windows.Media.Color.FromRgb(16, 16, 22),
+                System.Windows.Media.Color.FromRgb(23, 29, 54),
+                System.Windows.Media.Color.FromRgb(13, 15, 32),
+                45.0
+            );
+            var rimBrush = new System.Windows.Media.LinearGradientBrush(
+                System.Windows.Media.Color.FromArgb(128, 103, 232, 249),
+                System.Windows.Media.Color.FromArgb(92, 196, 181, 253),
                 45.0
             );
             group.Children.Add(new GeometryDrawing(
                 bgBrush,
-                new System.Windows.Media.Pen(new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 255, 255, 255)), 1.0),
+                new System.Windows.Media.Pen(rimBrush, 1.4),
                 new RectangleGeometry(new System.Windows.Rect(0, 0, 100, 100), 16, 16)
             ));
 
-            // Musical note path geometry
-            var noteBrush = new System.Windows.Media.LinearGradientBrush(
-                System.Windows.Media.Color.FromRgb(96, 165, 250),
-                System.Windows.Media.Color.FromRgb(192, 132, 252),
-                45.0
-            );
+            var c1 = System.Windows.Media.Color.FromRgb(103, 232, 249); // #67E8F9
+            var c2 = System.Windows.Media.Color.FromRgb(196, 181, 253); // #C4B5FD
+            var c3 = System.Windows.Media.Color.FromRgb(251, 207, 232); // #FBCFE8
 
-            var pathGeometry = new PathGeometry();
-            var figure = new PathFigure { StartPoint = new System.Windows.Point(38, 30), IsClosed = true };
-            figure.Segments.Add(new LineSegment(new System.Windows.Point(70, 22), true));
-            figure.Segments.Add(new LineSegment(new System.Windows.Point(70, 58), true));
-            figure.Segments.Add(new ArcSegment(new System.Windows.Point(54, 66), new System.Windows.Size(12, 9), 0, false, SweepDirection.Counterclockwise, true));
-            figure.Segments.Add(new ArcSegment(new System.Windows.Point(66, 56), new System.Windows.Size(12, 9), 0, false, SweepDirection.Counterclockwise, true));
-            figure.Segments.Add(new LineSegment(new System.Windows.Point(66, 30), true));
-            figure.Segments.Add(new LineSegment(new System.Windows.Point(42, 36), true));
-            figure.Segments.Add(new LineSegment(new System.Windows.Point(42, 66), true));
-            figure.Segments.Add(new ArcSegment(new System.Windows.Point(26, 74), new System.Windows.Size(12, 9), 0, false, SweepDirection.Counterclockwise, true));
-            figure.Segments.Add(new ArcSegment(new System.Windows.Point(38, 64), new System.Windows.Size(12, 9), 0, false, SweepDirection.Counterclockwise, true));
-            pathGeometry.Figures.Add(figure);
+            var noteBrush = new System.Windows.Media.LinearGradientBrush
+            {
+                StartPoint = new System.Windows.Point(0, 0),
+                EndPoint = new System.Windows.Point(1, 1)
+            };
+            noteBrush.GradientStops.Add(new GradientStop(c1, 0.0));
+            noteBrush.GradientStops.Add(new GradientStop(c2, 0.52));
+            noteBrush.GradientStops.Add(new GradientStop(c3, 1.0));
 
-            group.Children.Add(new GeometryDrawing(noteBrush, null, pathGeometry));
+            // Bold sculpted M2 wave-beam + stems matching Concept 1 Spirit Emblem Tile
+            var waveGeo = Geometry.Parse("M 40,67 L 40,28 C 51,19 64,34 75,24 L 75,59");
+            var wavePen = new System.Windows.Media.Pen(noteBrush, 8.2)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            group.Children.Add(new GeometryDrawing(null, wavePen, waveGeo));
+
+            var leftHead = new EllipseGeometry(new System.Windows.Point(31.5, 70.0), 12.0, 9.0)
+            {
+                Transform = new RotateTransform(-18, 31.5, 70.0)
+            };
+            var rightHead = new EllipseGeometry(new System.Windows.Point(66.5, 61.5), 12.0, 9.0)
+            {
+                Transform = new RotateTransform(-18, 66.5, 61.5)
+            };
+            group.Children.Add(new GeometryDrawing(new SolidColorBrush(c1), null, leftHead));
+            group.Children.Add(new GeometryDrawing(new SolidColorBrush(c3), null, rightHead));
 
             var drawingImage = new DrawingImage(group);
             drawingImage.Freeze();

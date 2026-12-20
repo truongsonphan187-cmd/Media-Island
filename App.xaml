@@ -5,6 +5,7 @@
     <Application.Resources>
         <!-- Application-wide resources and font styling -->
         <FontFamily x:Key="SegoeUIVariable">Segoe UI Variable Display, Segoe UI, sans-serif</FontFamily>
+        <FontFamily x:Key="AppSerifFont">pack://application:,,,/Assets/Fonts/#Lora</FontFamily>
         <Style TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource SegoeUIVariable}"/>
         </Style>

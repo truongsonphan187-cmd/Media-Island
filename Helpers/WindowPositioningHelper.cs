@@ -13,6 +13,7 @@ namespace DynamicIslandMedia.Helpers
         public const double WindowWidth = 500.0;
         public const double WindowHeight = 300.0;
         public const double CompactHeight = 32.0;
+        public const double CompactNotchHeight = 29.0;
         public const double CompactDormantNotchHeight = 29.0;
         public const double CompactMediaWidth = 202.0;
         public const double CompactIdleWidth = 168.0;

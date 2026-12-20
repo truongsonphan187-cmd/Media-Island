@@ -92,6 +92,17 @@ namespace DynamicIslandMedia.Helpers
         public GradientStop? PlayGlowStop2 { get; init; }
         public GradientStop? VolumeFillStop1 { get; init; }
         public GradientStop? VolumeFillStop2 { get; init; }
+        public GradientStop? IdleBadgeStop1 { get; init; }
+        public GradientStop? IdleBadgeStop2 { get; init; }
+        public SolidColorBrush? IdleBadgeBorderBrush { get; init; }
+        public SolidColorBrush? IdleNoteEchoBrush { get; init; }
+        public GradientStop? IdleNoteStop1 { get; init; }
+        public GradientStop? IdleNoteStop2 { get; init; }
+        public SolidColorBrush? IdleNoteHeadLeftBrush { get; init; }
+        public SolidColorBrush? IdleNoteHeadRightBrush { get; init; }
+        public SolidColorBrush? IdleMiniBar1Brush { get; init; }
+        public SolidColorBrush? IdleMiniBar2Brush { get; init; }
+        public SolidColorBrush? IdleMiniBar3Brush { get; init; }
         public GradientStop? SeekThumbHaloStop1 { get; init; }
         public GradientStop? SeekThumbHaloStop2 { get; init; }
         public GradientStop? SeekThumbHaloStop3 { get; init; }
@@ -175,9 +186,9 @@ namespace DynamicIslandMedia.Helpers
         public const double SquigglyWavelength = 336.0;
         public const double BackWaveWavelength = 418.0;
 
-        private static readonly Color ActiveShellColor = Color.FromArgb(0xED, 0x0B, 0x0B, 0x10);
-        private static readonly Color DormantDarkShellColor = Color.FromArgb(0xF0, 0x0A, 0x0A, 0x0A);
-        private static readonly Color DormantLightShellColor = Color.FromArgb(0xF2, 0xF5, 0xF5, 0xF7);
+        private static readonly Color ActiveShellColor = Color.FromArgb(0xFF, 0x0B, 0x0B, 0x10);
+        private static readonly Color DormantDarkShellColor = Color.FromArgb(0xFF, 0x0A, 0x0A, 0x0A);
+        private static readonly Color DormantLightShellColor = Color.FromArgb(0xFF, 0xF5, 0xF5, 0xF7);
         private static readonly DropShadowEffect BalancedArtShadow = CreateFrozenShadow(10.0, 2.0, 0.35);
         private static readonly DropShadowEffect HighArtShadow = CreateFrozenShadow(14.0, 2.0, 0.45);
         private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
@@ -200,9 +211,11 @@ namespace DynamicIslandMedia.Helpers
         private NotchEdge _notchEdge = NotchEdge.None;
         private bool _isDormant;
         private bool _isLightTheme;
+        private const double CompactOuterRadius = 14.0;
+        private const double ExpandedOuterRadius = 23.0;
         private double _currentLogicalWidth = WindowPositioningHelper.CompactMediaWidth;
         private double _currentLogicalHeight = WindowPositioningHelper.CompactHeight;
-        private double _currentLogicalRadius = 16.0;
+        private double _currentLogicalRadius = CompactOuterRadius;
 
         private bool _isMorphing;
         private bool _isRenderingHooked;
@@ -292,9 +305,11 @@ namespace DynamicIslandMedia.Helpers
         private bool _lastHasMedia = true;
 
         private static double ResolveCompactHeight(bool hasMedia, bool isDormant, NotchEdge edge) =>
-            !hasMedia && isDormant && edge != NotchEdge.None
-                ? WindowPositioningHelper.CompactDormantNotchHeight
-                : WindowPositioningHelper.CompactHeight;
+            edge == NotchEdge.None
+                ? WindowPositioningHelper.CompactHeight
+                : (!hasMedia && isDormant
+                    ? WindowPositioningHelper.CompactDormantNotchHeight
+                    : WindowPositioningHelper.CompactNotchHeight);
 
         ~IslandAnimationController()
         {
@@ -435,10 +450,10 @@ namespace DynamicIslandMedia.Helpers
                 : (expand ? targetCompactWidth : WindowPositioningHelper.ExpandedWidth);
             _startHeight = _currentLogicalHeight > 0.0
                 ? _currentLogicalHeight
-                : (expand ? WindowPositioningHelper.CompactHeight : WindowPositioningHelper.ExpandedHeight);
+                : (expand ? ResolveCompactHeight(hasMedia, _isDormant, _notchEdge) : WindowPositioningHelper.ExpandedHeight);
             _startOuterRadius = _currentLogicalRadius > 0.0
                 ? _currentLogicalRadius
-                : (expand ? 16.0 : 23.0);
+                : (expand ? CompactOuterRadius : ExpandedOuterRadius);
 
             _startCompactBgOpacity = compactBg != null && compactBg.Visibility == Visibility.Visible
                 ? compactBg.Opacity
@@ -603,7 +618,7 @@ namespace DynamicIslandMedia.Helpers
                     ? WindowPositioningHelper.CompactDormantWidth
                     : WindowPositioningHelper.CompactIdleWidth);
             double targetHeight = ResolveCompactHeight(hasMedia, isDormant, _notchEdge);
-            SetIslandShape(targetWidth, targetHeight, 16.0);
+            SetIslandShape(targetWidth, targetHeight, CompactOuterRadius);
         }
 
         public void SetCompactPresenceState(bool hasMedia, bool isDormant, bool isLightTheme, bool animate)
@@ -1332,6 +1347,20 @@ namespace DynamicIslandMedia.Helpers
                     SetBrushColorImmediate(_targets.PinActiveForegroundBrush, pinFg);
                     SetBrushColorImmediate(_targets.PinActiveBackgroundBrush, Color.FromArgb(0x2E, wave1.R, wave1.G, wave1.B));
                     SetBrushColorImmediate(_targets.PinActiveBorderBrush, Color.FromArgb(0x58, pinFg.R, pinFg.G, pinFg.B));
+
+                    Color idleTint1 = LerpColor(wave1, Colors.White, 0.48);
+                    Color idleTint2 = LerpColor(wave2, Colors.White, 0.42);
+                    SetStopColorImmediate(_targets.IdleBadgeStop1, Color.FromArgb(0x3C, wave1.R, wave1.G, wave1.B));
+                    SetStopColorImmediate(_targets.IdleBadgeStop2, Color.FromArgb(0x26, wave2.R, wave2.G, wave2.B));
+                    SetBrushColorImmediate(_targets.IdleBadgeBorderBrush, Color.FromArgb(0x52, idleTint1.R, idleTint1.G, idleTint1.B));
+                    SetBrushColorImmediate(_targets.IdleNoteEchoBrush, Color.FromArgb(0x9A, idleTint2.R, idleTint2.G, idleTint2.B));
+                    SetStopColorImmediate(_targets.IdleNoteStop1, Colors.White);
+                    SetStopColorImmediate(_targets.IdleNoteStop2, idleTint2);
+                    SetBrushColorImmediate(_targets.IdleNoteHeadLeftBrush, LerpColor(wave1, Colors.White, 0.72));
+                    SetBrushColorImmediate(_targets.IdleNoteHeadRightBrush, idleTint2);
+                    SetBrushColorImmediate(_targets.IdleMiniBar1Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B));
+                    SetBrushColorImmediate(_targets.IdleMiniBar2Brush, Color.FromArgb(0xDC, idleTint2.R, idleTint2.G, idleTint2.B));
+                    SetBrushColorImmediate(_targets.IdleMiniBar3Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B));
                 }
 
                 SetStopColorImmediate(_targets.SeekFillStop1, seekFill1);
@@ -1403,6 +1432,38 @@ namespace DynamicIslandMedia.Helpers
                 AnimateBrushColor(_targets.PinActiveForegroundBrush, pinFg, dur, ease, _morphFps);
                 AnimateBrushColor(_targets.PinActiveBackgroundBrush, Color.FromArgb(0x2E, wave1.R, wave1.G, wave1.B), dur, ease, _morphFps);
                 AnimateBrushColor(_targets.PinActiveBorderBrush, Color.FromArgb(0x58, pinFg.R, pinFg.G, pinFg.B), dur, ease, _morphFps);
+
+                Color idleTint1 = LerpColor(wave1, Colors.White, 0.48);
+                Color idleTint2 = LerpColor(wave2, Colors.White, 0.42);
+                bool idleVisible = _targets.IdlePillContent is { Visibility: Visibility.Visible } ipc && ipc.Opacity > 0.01;
+                if (idleVisible)
+                {
+                    AnimateStopColor(_targets.IdleBadgeStop1, Color.FromArgb(0x3C, wave1.R, wave1.G, wave1.B), dur, ease, _morphFps);
+                    AnimateStopColor(_targets.IdleBadgeStop2, Color.FromArgb(0x26, wave2.R, wave2.G, wave2.B), dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleBadgeBorderBrush, Color.FromArgb(0x52, idleTint1.R, idleTint1.G, idleTint1.B), dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleNoteEchoBrush, Color.FromArgb(0x9A, idleTint2.R, idleTint2.G, idleTint2.B), dur, ease, _morphFps);
+                    AnimateStopColor(_targets.IdleNoteStop1, Colors.White, dur, ease, _morphFps);
+                    AnimateStopColor(_targets.IdleNoteStop2, idleTint2, dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleNoteHeadLeftBrush, LerpColor(wave1, Colors.White, 0.72), dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleNoteHeadRightBrush, idleTint2, dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleMiniBar1Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B), dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleMiniBar2Brush, Color.FromArgb(0xDC, idleTint2.R, idleTint2.G, idleTint2.B), dur, ease, _morphFps);
+                    AnimateBrushColor(_targets.IdleMiniBar3Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B), dur, ease, _morphFps);
+                }
+                else
+                {
+                    SetStopColorImmediate(_targets.IdleBadgeStop1, Color.FromArgb(0x3C, wave1.R, wave1.G, wave1.B));
+                    SetStopColorImmediate(_targets.IdleBadgeStop2, Color.FromArgb(0x26, wave2.R, wave2.G, wave2.B));
+                    SetBrushColorImmediate(_targets.IdleBadgeBorderBrush, Color.FromArgb(0x52, idleTint1.R, idleTint1.G, idleTint1.B));
+                    SetBrushColorImmediate(_targets.IdleNoteEchoBrush, Color.FromArgb(0x9A, idleTint2.R, idleTint2.G, idleTint2.B));
+                    SetStopColorImmediate(_targets.IdleNoteStop1, Colors.White);
+                    SetStopColorImmediate(_targets.IdleNoteStop2, idleTint2);
+                    SetBrushColorImmediate(_targets.IdleNoteHeadLeftBrush, LerpColor(wave1, Colors.White, 0.72));
+                    SetBrushColorImmediate(_targets.IdleNoteHeadRightBrush, idleTint2);
+                    SetBrushColorImmediate(_targets.IdleMiniBar1Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B));
+                    SetBrushColorImmediate(_targets.IdleMiniBar2Brush, Color.FromArgb(0xDC, idleTint2.R, idleTint2.G, idleTint2.B));
+                    SetBrushColorImmediate(_targets.IdleMiniBar3Brush, Color.FromArgb(0x8C, idleTint1.R, idleTint1.G, idleTint1.B));
+                }
 
                 bool volumeHudVisible = _targets.VolumeHudBorder is { Visibility: Visibility.Visible } vhud && vhud.Opacity > 0.01;
                 if (volumeHudVisible)
@@ -1581,16 +1642,16 @@ namespace DynamicIslandMedia.Helpers
                     if (isDormant)
                     {
                         hud.Background = new SolidColorBrush(isLightTheme
-                            ? Color.FromArgb(0x16, 0x00, 0x00, 0x00)
-                            : Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+                            ? Color.FromArgb(0xFF, 0xE6, 0xE6, 0xEB)
+                            : Color.FromArgb(0xFF, 0x22, 0x22, 0x26));
                         hud.BorderBrush = new SolidColorBrush(isLightTheme
-                            ? Color.FromArgb(0x22, 0x00, 0x00, 0x00)
-                            : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                            ? Color.FromArgb(0x28, 0x00, 0x00, 0x00)
+                            : Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
                     }
                     else
                     {
-                        hud.Background = new SolidColorBrush(Color.FromArgb(0xE8, 0x1E, 0x1E, 0x28));
-                        hud.BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+                        hud.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x1E, 0x1E, 0x28));
+                        hud.BorderBrush = new SolidColorBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
                     }
 
                     if (wasVisible && !double.IsNaN(hud.Width) && hud.Width > 0.0)
@@ -2033,7 +2094,7 @@ namespace DynamicIslandMedia.Helpers
                     SetIslandShape(
                         Lerp(_startWidth, WindowPositioningHelper.ExpandedWidth, s),
                         Lerp(_startHeight, WindowPositioningHelper.ExpandedHeight, s),
-                        Lerp(_startOuterRadius, 23.0, s));
+                        Lerp(_startOuterRadius, ExpandedOuterRadius, s));
 
                     if (compactBg != null)
                     {
@@ -2098,7 +2159,7 @@ namespace DynamicIslandMedia.Helpers
                     SetIslandShape(
                         Lerp(_startWidth, _morphTargetCompactWidth, s),
                         Lerp(_startHeight, targetCompactH, s),
-                        Lerp(_startOuterRadius, 16.0, s));
+                        Lerp(_startOuterRadius, CompactOuterRadius, s));
 
                     double compactBgProgress = CubicOut(SegmentProgress(elapsedMs, 80.0, 360.0));
                     if (compactBg != null)
@@ -2164,7 +2225,7 @@ namespace DynamicIslandMedia.Helpers
                     SetIslandShape(
                         Lerp(_startWidth, _morphTargetCompactWidth, s),
                         Lerp(_startHeight, _morphTargetCompactHeight, s),
-                        16.0);
+                        CompactOuterRadius);
                     break;
             }
         }
@@ -2183,7 +2244,7 @@ namespace DynamicIslandMedia.Helpers
 
             bool isNotch = _notchEdge != NotchEdge.None;
             double innerCornerRadius = Math.Min(clampedRadius, Math.Min(clampedWidth / 2.0, clampedHeight - 1.0));
-            double morphT = Math.Clamp((clampedRadius - 16.0) / (23.0 - 16.0), 0.0, 1.0);
+            double morphT = Math.Clamp((clampedRadius - CompactOuterRadius) / (ExpandedOuterRadius - CompactOuterRadius), 0.0, 1.0);
             double desiredEarRadius = Lerp(6.0, 10.0, morphT);
             double earRadius = Math.Min(desiredEarRadius, Math.Max(1.0, clampedHeight - innerCornerRadius));
 
@@ -2464,7 +2525,7 @@ namespace DynamicIslandMedia.Helpers
                     SetIslandShape(
                         _morphTargetCompactWidth,
                         ResolveCompactHeight(_lastHasMedia, _isDormant, _notchEdge),
-                        16.0);
+                        CompactOuterRadius);
 
                     if (compactBg != null)
                     {
@@ -2501,7 +2562,7 @@ namespace DynamicIslandMedia.Helpers
                     break;
 
                 case MorphKind.CompactWidth:
-                    SetIslandShape(_morphTargetCompactWidth, _morphTargetCompactHeight, 16.0);
+                    SetIslandShape(_morphTargetCompactWidth, _morphTargetCompactHeight, CompactOuterRadius);
                     break;
             }
 
