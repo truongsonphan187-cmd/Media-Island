@@ -1628,7 +1628,7 @@ namespace DynamicIslandMedia.Helpers
                     AnimateLeftBadges(visible: false, durationMs: 220);
 
                     double leftX = _targets.ExpandedCenterTranslate?.X ?? 13.0;
-                    double topY = _targets.ExpandedCenterTranslate?.Y ?? 10.0;
+                    double topY = (_targets.ExpandedCenterTranslate?.Y ?? 10.0) + 0.5;
                     double targetWidth = ResolveExpandedVolumeWidth(effectiveVolumePercent);
 
                     hud.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;

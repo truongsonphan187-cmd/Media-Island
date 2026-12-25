@@ -389,6 +389,22 @@ namespace DynamicIslandMedia
             _fullscreenDetector.Dispose();
         }
 
+        /// <summary>
+        /// Releases low-level OS hooks and timers safely during GPU render-thread failure recovery
+        /// without touching WPF's poisoned composition/DUCE channel.
+        /// </summary>
+        public void EmergencyReleaseSystemHooks()
+        {
+            try { SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged; } catch { }
+            try { SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch; } catch { }
+            try { StopProgressSmoothing(); } catch { }
+            try { _animController?.StopAll(); } catch { }
+            try { _volumeKeyHook.Dispose(); } catch { }
+            try { _taskbarGuard.Dispose(); } catch { }
+            try { _themeService.Dispose(); } catch { }
+            try { _fullscreenDetector.Dispose(); } catch { }
+        }
+
         private void ThemeService_LightThemeChanged(object? sender, bool isLightTheme)
         {
             Dispatcher.BeginInvoke(() => _animController?.UpdateDormantTheme(isLightTheme, animate: true));

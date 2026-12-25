@@ -396,6 +396,15 @@ namespace DynamicIslandMedia.Services
             string artist,
             string album,
             bool isPlaying)
+            => FindMatchingBrowserTab(rawAppId, appName, title, artist, album, isPlaying)?.TabTitle;
+
+        public static (string TabTitle, string BrowserFriendlyName)? FindMatchingBrowserTab(
+            string rawAppId,
+            string appName,
+            string title,
+            string artist,
+            string album,
+            bool isPlaying)
         {
             try
             {
@@ -423,8 +432,8 @@ namespace DynamicIslandMedia.Services
                 string albumLower = album.Trim().ToLowerInvariant();
 
                 string? bestTabName = null;
+                IntPtr bestHwnd = IntPtr.Zero;
                 int bestScore = int.MinValue;
-                string? activeAudioTab = null;
 
                 foreach (IntPtr hwnd in targetWins)
                 {
@@ -439,17 +448,6 @@ namespace DynamicIslandMedia.Services
                         if (string.IsNullOrEmpty(nameStr)) continue;
 
                         string tabLower = nameStr.ToLowerInvariant();
-                        bool isAudio =
-                            tabLower.Contains("audio playing", StringComparison.Ordinal)
-                            || tabLower.Contains("đang phát âm thanh", StringComparison.Ordinal)
-                            || tabLower.Contains("playing audio", StringComparison.Ordinal)
-                            || tabLower.Contains("正在播放", StringComparison.Ordinal);
-
-                        if (isAudio && activeAudioTab == null)
-                        {
-                            activeAudioTab = nameStr;
-                        }
-
                         int sc = ScoreMediaTabName(
                             tabLower,
                             titleLower,
@@ -459,18 +457,22 @@ namespace DynamicIslandMedia.Services
                             albumLower,
                             isPlaying,
                             hintTitleLower: string.Empty,
-                            sameWindowAndIndex: false);
+                            sameWindowAndIndex: false,
+                            requireIdentityMatch: true);
 
-                        if (sc >= 35 && sc > bestScore)
+                        if (sc >= 55 && sc > bestScore)
                         {
                             bestScore = sc;
                             bestTabName = nameStr;
+                            bestHwnd = hwnd;
                         }
                     }
                 }
 
-                if (bestTabName != null) return bestTabName;
-                if (isPlaying && activeAudioTab != null) return activeAudioTab;
+                if (bestTabName != null)
+                {
+                    return (bestTabName, ResolveBrowserFriendlyName(bestHwnd));
+                }
 
                 // Fallback to non-minimized browser window title (catches PWAs & active tabs when tab strip unavailable)
                 foreach (IntPtr hwnd in targetWins)
@@ -483,7 +485,7 @@ namespace DynamicIslandMedia.Services
                         if ((titleLower.Length >= 2 && wl.Contains(titleLower, StringComparison.Ordinal)) ||
                             (cleanTitleLower.Length >= 2 && wl.Contains(cleanTitleLower, StringComparison.Ordinal)))
                         {
-                            return wtitle;
+                            return (wtitle, ResolveBrowserFriendlyName(hwnd));
                         }
                     }
                 }
@@ -494,6 +496,25 @@ namespace DynamicIslandMedia.Services
             }
 
             return null;
+        }
+
+        private static string ResolveBrowserFriendlyName(IntPtr hwnd)
+        {
+            string? exe = GetWindowExeName(hwnd);
+            if (string.IsNullOrWhiteSpace(exe)) return "Browser";
+            return exe.ToLowerInvariant() switch
+            {
+                "msedge.exe" => "Microsoft Edge",
+                "chrome.exe" => "Chrome",
+                "brave.exe" => "Brave",
+                "firefox.exe" => "Firefox",
+                "opera.exe" => "Opera",
+                "vivaldi.exe" => "Vivaldi",
+                "coccoc.exe" or "browser.exe" => "Cốc Cốc",
+                "zen.exe" => "Zen",
+                "arc.exe" => "Arc",
+                _ => System.IO.Path.GetFileNameWithoutExtension(exe)
+            };
         }
 
         private static BrowserTabHint? InspectBrowserMediaTab(
@@ -571,9 +592,10 @@ namespace DynamicIslandMedia.Services
         }
 
         /// <summary>
-        /// Walks browser chrome ONLY via a TreeWalker that excludes ControlType.Document so we
+        /// Walks browser chrome ONLY via a BFS TreeWalker that excludes ControlType.Document so we
         /// NEVER trigger a full web-page DOM crawl in Chromium/Edge/Firefox.
-        /// Inspects up to 4 Tab containers so both horizontal and vertical sidebar tab strips work.
+        /// Using BFS guarantees shallow TabStrip containers (depth ~5, ~21 nodes on Edge) are found
+        /// immediately before deep toolbar/sidebar subtrees.
         /// </summary>
         private static List<AutomationElement>? FindBrowserTabItems(IntPtr hwnd)
         {
@@ -587,17 +609,17 @@ namespace DynamicIslandMedia.Services
                 var walker = new TreeWalker(noDocCondition);
                 var tabItemCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem);
 
-                var stack = new Stack<(AutomationElement Element, int Depth)>(16);
-                stack.Push((root, 0));
+                var queue = new Queue<(AutomationElement Element, int Depth)>(32);
+                queue.Enqueue((root, 0));
 
                 int visited = 0;
                 int tabControlsChecked = 0;
 
-                while (stack.Count > 0)
+                while (queue.Count > 0)
                 {
-                    var (el, depth) = stack.Pop();
+                    var (el, depth) = queue.Dequeue();
                     visited++;
-                    if (visited > 112) break;
+                    if (visited > 260) break;
 
                     if (depth > 0)
                     {
@@ -628,9 +650,9 @@ namespace DynamicIslandMedia.Services
                     while (child != null)
                     {
                         siblings++;
-                        if (siblings <= 16)
+                        if (siblings <= 24)
                         {
-                            stack.Push((child, depth + 1));
+                            queue.Enqueue((child, depth + 1));
                         }
                         child = SafeGetNextSibling(walker, child);
                     }
@@ -686,7 +708,8 @@ namespace DynamicIslandMedia.Services
             string albumLower,
             bool targetIsPlaying,
             string hintTitleLower,
-            bool sameWindowAndIndex)
+            bool sameWindowAndIndex,
+            bool requireIdentityMatch = false)
         {
             int score = 0;
             bool matchedIdentity = false;
@@ -751,6 +774,11 @@ namespace DynamicIslandMedia.Services
             {
                 score += 105;
                 matchedIdentity = true;
+            }
+
+            if (requireIdentityMatch && !matchedIdentity)
+            {
+                return 0;
             }
 
             if (matchedIdentity
@@ -835,6 +863,24 @@ namespace DynamicIslandMedia.Services
             if (ContainsIgnoreCase(rawAppId, "chrome") || appName.Equals("Chrome", StringComparison.OrdinalIgnoreCase))
             {
                 return new[] { "chrome.exe" };
+            }
+
+            if (ContainsIgnoreCase(rawAppId, "microsoft.autogenerated."))
+            {
+                // Windows assigns Microsoft.AutoGenerated.{GUID} to pinned/shortcut-launched Edge, Chrome, etc.
+                return new[]
+                {
+                    "msedge.exe",
+                    "chrome.exe",
+                    "brave.exe",
+                    "firefox.exe",
+                    "coccoc.exe",
+                    "browser.exe",
+                    "opera.exe",
+                    "vivaldi.exe",
+                    "zen.exe",
+                    "arc.exe"
+                };
             }
 
             return Array.Empty<string>();
